@@ -1,0 +1,3 @@
+package mapstructure
+
+func Stub() {}

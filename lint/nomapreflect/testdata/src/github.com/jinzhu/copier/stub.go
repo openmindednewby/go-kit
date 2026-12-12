@@ -1,0 +1,3 @@
+package copier
+
+func Stub() {}
