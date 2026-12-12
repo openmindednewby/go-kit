@@ -34,4 +34,8 @@ func (r *Recorder) Lines() []string {
 	return strings.Split(text, "\n")
 }
 
+func (r *Recorder) Record(string, map[string]string) {}
+
+func (r *Recorder) SpanNames() []string { return nil }
+
 func (r *Recorder) SpanAttributes() []string { return nil }
