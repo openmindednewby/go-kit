@@ -1,3 +1,0 @@
-package pgx
-
-func Stub() {}
