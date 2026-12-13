@@ -170,12 +170,12 @@ func TestMiddleware_WithoutBearer_Returns401Problem(t *testing.T) {
 }
 
 func TestVerify_WithTopLevelRolesClaim_ReturnsRoles(t *testing.T) {
-	s := authtest.NewSigner(valid().Issuer)
+	s := authtest.NewSigner(issuer)
 	tok := valid()
 	tok.TopLevelRoles = true
 	tok.Roles = []string{"finora-user"}
 
-	claims, err := verifier(t, auth.Config{Issuer: tok.Issuer, Audience: tok.Audience, Keys: s.Keys()}).Verify(context.Background(), sign(t, s, tok))
+	claims, err := verifier(t, auth.Config{Issuer: issuer, Audience: audience, Keys: s.Keys()}).Verify(context.Background(), sign(t, s, tok))
 
 	if err != nil || len(claims.Roles) != 1 || claims.Roles[0] != "finora-user" {
 		t.Fatalf("Verify = %+v (err %v), want roles [finora-user] from the top-level roles claim", claims, err)
