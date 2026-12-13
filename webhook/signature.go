@@ -1,10 +1,12 @@
 package webhook
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ var (
 	ErrBadSignature    = errors.New("webhook: bad signature")
 	ErrStale           = errors.New("webhook: timestamp outside window")
 	ErrInvalidVerifier = errors.New("webhook: invalid verifier")
+	ErrNoSecret        = fmt.Errorf("%w: secret is empty or whitespace", ErrInvalidVerifier)
 )
 
 const (
@@ -36,9 +39,29 @@ type Verifier struct {
 	Clock  clock.Clock
 }
 
-func (v Verifier) Verify(header string, body []byte) error {
-	if len(v.Secret) == 0 || v.Window <= 0 || v.Clock == nil {
+// NewVerifier returns a Verifier, or ErrNoSecret / ErrInvalidVerifier so a consumer fails fast at startup.
+func NewVerifier(secret []byte, window time.Duration, clk clock.Clock) (Verifier, error) {
+	verifier := Verifier{Secret: secret, Window: window, Clock: clk}
+	if err := verifier.Validate(); err != nil {
+		return Verifier{}, err
+	}
+	return verifier, nil
+}
+
+// Validate returns ErrNoSecret for an empty or whitespace-only secret, ErrInvalidVerifier for a bad window or clock.
+func (v Verifier) Validate() error {
+	if len(bytes.TrimSpace(v.Secret)) == 0 {
+		return ErrNoSecret
+	}
+	if v.Window <= 0 || v.Clock == nil {
 		return ErrInvalidVerifier
+	}
+	return nil
+}
+
+func (v Verifier) Verify(header string, body []byte) error {
+	if err := v.Validate(); err != nil {
+		return err
 	}
 	unix, signatures, ok := parseHeader(header)
 	if !ok {
