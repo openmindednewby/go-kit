@@ -1,0 +1,29 @@
+package app_test
+
+import (
+	"errors"
+	"testing"
+
+	"{{.Module}}/internal/{{.Feature}}/app"
+	"{{.Module}}/internal/{{.Feature}}/domain"
+)
+
+func TestGreeting_WithValidName_ReturnsGreeting(t *testing.T) {
+	svc := app.NewService()
+
+	greeting, err := svc.Greeting("ada")
+
+	if err != nil || greeting != "hello ada" {
+		t.Fatalf("Greeting = %q, %v; want hello ada, nil", greeting, err)
+	}
+}
+
+func TestGreeting_WithEmptyName_ReturnsErrInvalidName(t *testing.T) {
+	svc := app.NewService()
+
+	_, err := svc.Greeting("")
+
+	if !errors.Is(err, domain.ErrInvalidName) {
+		t.Fatalf("Greeting error = %v; want ErrInvalidName", err)
+	}
+}

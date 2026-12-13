@@ -1,0 +1,27 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"{{.Module}}/internal/{{.Feature}}/app"
+	"github.com/openmindednewby/go-kit/httpx/problem"
+)
+
+type greetingResponse struct {
+	Greeting string `json:"greeting"`
+}
+
+func Routes(svc *app.Service) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /hello/{name}", func(w http.ResponseWriter, r *http.Request) {
+		greeting, err := svc.Greeting(r.PathValue("name"))
+		if err != nil {
+			problem.Write(w, problem.Details{Title: "Invalid name", Status: http.StatusBadRequest, Detail: err.Error()})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(greetingResponse{Greeting: greeting})
+	})
+	return mux
+}

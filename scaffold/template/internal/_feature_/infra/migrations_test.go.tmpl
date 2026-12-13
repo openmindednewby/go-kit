@@ -1,0 +1,18 @@
+package infra_test
+
+import (
+	"io/fs"
+	"testing"
+
+	"{{.Module}}/internal/{{.Feature}}/infra"
+)
+
+func TestMigrations_WithEmbeddedFiles_ContainsInitialSchema(t *testing.T) {
+	want := "migrations/0001_init.sql"
+
+	_, err := fs.Stat(infra.Migrations, want)
+
+	if err != nil {
+		t.Fatalf("stat %s: %v", want, err)
+	}
+}
