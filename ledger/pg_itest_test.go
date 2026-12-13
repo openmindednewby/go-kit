@@ -39,12 +39,12 @@ func post(t *testing.T, s *ledger.Store, key, account string, amount int64) {
 
 func TestCommit_WithForcedUnbalancedRows_DeferredConstraintRejects(t *testing.T) {
 	db, _ := store(t)
-	forced := "BEGIN; INSERT INTO journals (id, idem_key) VALUES (1, 'forced'); " +
-		"INSERT INTO entries (journal_id, account, asset, book, amount) VALUES (1, 'user:1', 'EUR', 'demo', 100); COMMIT;"
+	forced := "BEGIN; INSERT INTO ledger.journals (id, idem_key) VALUES (1, 'forced'); " +
+		"INSERT INTO ledger.entries (journal_id, account, asset, book, amount) VALUES (1, 'user:1', 'EUR', 'demo', 100); COMMIT;"
 
 	err := db.ExecAsApp(context.Background(), forced)
 
-	if err == nil || db.Count(t, "SELECT count(*) FROM entries") != 0 {
+	if err == nil || db.Count(t, "SELECT count(*) FROM ledger.entries") != 0 {
 		t.Fatalf("forced unbalanced commit err = %v; want rejected with 0 entries stored", err)
 	}
 }
@@ -59,9 +59,9 @@ func TestEntries_InsertOnly(t *testing.T) {
 	}
 	t.Cleanup(mig.Close)
 
-	appUpdate := db.ExecAsApp(ctx, "UPDATE entries SET amount = 0")
-	appDelete := db.ExecAsApp(ctx, "DELETE FROM journals")
-	_, migUpdate := mig.Exec(ctx, "UPDATE entries SET amount = 0")
+	appUpdate := db.ExecAsApp(ctx, "UPDATE ledger.entries SET amount = 0")
+	appDelete := db.ExecAsApp(ctx, "DELETE FROM ledger.journals")
+	_, migUpdate := mig.Exec(ctx, "UPDATE ledger.entries SET amount = 0")
 
 	if appUpdate == nil || appDelete == nil || migUpdate == nil {
 		t.Fatalf("app update %v, app delete %v, migrator update %v; want all refused", appUpdate, appDelete, migUpdate)

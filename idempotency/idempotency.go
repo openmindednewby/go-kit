@@ -52,7 +52,7 @@ type guarded struct {
 	next  http.Handler
 }
 
-// Migrations returns the goose SQL migration for the idempotency_keys table.
+// Migrations returns the goose SQL migration for the platform.idempotency_keys table.
 func Migrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {

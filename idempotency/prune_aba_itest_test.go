@@ -14,7 +14,7 @@ import (
 
 func abandonClaim(t *testing.T, db *pgtest.DB, key string) {
 	t.Helper()
-	if _, err := db.Pool().Exec(context.Background(), "UPDATE idempotency_keys SET claimed_at = now() - interval '2 hours' WHERE idem_key = $1", key); err != nil {
+	if _, err := db.Pool().Exec(context.Background(), "UPDATE platform.idempotency_keys SET claimed_at = now() - interval '2 hours' WHERE idem_key = $1", key); err != nil {
 		t.Fatalf("abandon claim: %v", err)
 	}
 }
@@ -54,7 +54,7 @@ func TestPrune_WithRetentionUnderMinPruneAge_ReturnsErrRetentionTooShort(t *test
 	deleted, err := store.Prune(context.Background(), idempotency.MinPruneAge-time.Second)
 
 	var left int
-	_ = db.Pool().QueryRow(context.Background(), "SELECT count(*) FROM idempotency_keys").Scan(&left)
+	_ = db.Pool().QueryRow(context.Background(), "SELECT count(*) FROM platform.idempotency_keys").Scan(&left)
 	if !errors.Is(err, idempotency.ErrRetentionTooShort) || deleted != 0 || left != 1 {
 		t.Fatalf("Prune = %d, %v, %d left; want ErrRetentionTooShort and the claim kept", deleted, err, left)
 	}

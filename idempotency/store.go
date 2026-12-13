@@ -64,7 +64,7 @@ func (s *Store) Prune(ctx context.Context, olderThan time.Duration) (int64, erro
 	if olderThan < MinPruneAge {
 		return 0, fmt.Errorf("%w: %s", ErrRetentionTooShort, olderThan)
 	}
-	tag, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE completed_at < now() - make_interval(secs => $1) "+
+	tag, err := s.pool.Exec(ctx, "DELETE FROM platform.idempotency_keys WHERE completed_at < now() - make_interval(secs => $1) "+
 		"OR (status_code IS NULL AND claimed_at < now() - make_interval(secs => $1))", olderThan.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("idempotency: prune keys: %w", err)
@@ -74,9 +74,9 @@ func (s *Store) Prune(ctx context.Context, olderThan time.Duration) (int64, erro
 
 func (s *Store) claim(ctx context.Context, k storedKey, hash []byte, lease time.Duration) (claimToken, bool, error) {
 	token := claimToken{storedKey: k}
-	err := s.pool.QueryRow(ctx, "INSERT INTO idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash) "+
+	err := s.pool.QueryRow(ctx, "INSERT INTO platform.idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash) "+
 		"VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, user_sub, route, idem_key) "+
-		"DO UPDATE SET claimed_at = now(), claim_version = nextval('idempotency_claim_version_seq') "+
+		"DO UPDATE SET claimed_at = now(), claim_version = nextval('platform.idempotency_claim_version_seq') "+
 		"WHERE idempotency_keys.status_code IS NULL AND idempotency_keys.request_hash = EXCLUDED.request_hash "+
 		"AND idempotency_keys.claimed_at < now() - make_interval(secs => $6) RETURNING claim_version",
 		k.subject.TenantID, k.subject.UserSub, k.route, k.key, hash, lease.Seconds()).Scan(&token.version)
@@ -90,7 +90,7 @@ func (s *Store) claim(ctx context.Context, k storedKey, hash []byte, lease time.
 }
 
 func (s *Store) complete(ctx context.Context, t claimToken, r response) error {
-	tag, err := s.pool.Exec(ctx, "UPDATE idempotency_keys SET status_code = $5, content_type = $6, response_body = $7, completed_at = now() "+
+	tag, err := s.pool.Exec(ctx, "UPDATE platform.idempotency_keys SET status_code = $5, content_type = $6, response_body = $7, completed_at = now() "+
 		"WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4 AND claim_version = $8 AND status_code IS NULL",
 		t.subject.TenantID, t.subject.UserSub, t.route, t.key, r.status, r.contentType, r.body, t.version)
 	if err != nil {
@@ -101,7 +101,7 @@ func (s *Store) complete(ctx context.Context, t claimToken, r response) error {
 }
 
 func (s *Store) release(ctx context.Context, t claimToken) error {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4 "+
+	tag, err := s.pool.Exec(ctx, "DELETE FROM platform.idempotency_keys WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4 "+
 		"AND claim_version = $5 AND status_code IS NULL",
 		t.subject.TenantID, t.subject.UserSub, t.route, t.key, t.version)
 	if err != nil {
@@ -114,7 +114,7 @@ func (s *Store) release(ctx context.Context, t claimToken) error {
 func (s *Store) load(ctx context.Context, k storedKey) (stored, error) {
 	var out stored
 	var status *int32
-	err := s.pool.QueryRow(ctx, "SELECT request_hash, status_code, content_type, COALESCE(response_body, ''::bytea) FROM idempotency_keys "+
+	err := s.pool.QueryRow(ctx, "SELECT request_hash, status_code, content_type, COALESCE(response_body, ''::bytea) FROM platform.idempotency_keys "+
 		"WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4",
 		k.subject.TenantID, k.subject.UserSub, k.route, k.key).Scan(&out.requestHash, &status, &out.contentType, &out.body)
 	if err != nil {

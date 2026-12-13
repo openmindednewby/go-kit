@@ -17,12 +17,21 @@ var (
 	lineComment = regexp.MustCompile(`--[^\n]*`)
 )
 
+const (
+	RuleTenantPredicate = "tenantpredicate"
+	RuleCrossModule     = "crossmodule"
+)
+
 type Finding struct {
 	File string
 	Line int
+	Rule string
 }
 
 func (f Finding) String() string {
+	if f.Rule == RuleCrossModule {
+		return fmt.Sprintf("%s:%d: crossmodule: query names a table in another module's schema", f.File, f.Line)
+	}
 	return fmt.Sprintf("%s:%d: tenantpredicate: query reads or writes a table without a tenant_id predicate", f.File, f.Line)
 }
 
@@ -61,19 +70,27 @@ func (c Checker) Unscoped(query string) bool {
 }
 
 func (c Checker) CheckSQL(name string, src []byte) []Finding {
+	return scanSQL(name, src, RuleTenantPredicate, c.Unscoped)
+}
+
+func (c Checker) CheckGo(name string, src []byte) ([]Finding, error) {
+	return scanGo(name, src, RuleTenantPredicate, c.Unscoped)
+}
+
+func scanSQL(name string, src []byte, rule string, flagged func(string) bool) []Finding {
 	var findings []Finding
 	line := 1
 	for stmt := range strings.SplitSeq(string(src), ";") {
 		start := line + leadingNewlines(stmt)
-		if c.Unscoped(stmt) {
-			findings = append(findings, Finding{File: name, Line: start})
+		if flagged(stmt) {
+			findings = append(findings, Finding{File: name, Line: start, Rule: rule})
 		}
 		line += strings.Count(stmt, "\n")
 	}
 	return findings
 }
 
-func (c Checker) CheckGo(name string, src []byte) ([]Finding, error) {
+func scanGo(name string, src []byte, rule string, flagged func(string) bool) ([]Finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
 	if err != nil {
@@ -93,8 +110,8 @@ func (c Checker) CheckGo(name string, src []byte) ([]Finding, error) {
 		if !folded {
 			return true
 		}
-		if c.Unscoped(value) {
-			findings = append(findings, Finding{File: name, Line: fset.Position(expr.Pos()).Line})
+		if flagged(value) {
+			findings = append(findings, Finding{File: name, Line: fset.Position(expr.Pos()).Line, Rule: rule})
 		}
 		return false
 	})

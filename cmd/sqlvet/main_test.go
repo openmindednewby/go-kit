@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const ledgerQuery = "SELECT sum(amount) FROM finora.entries JOIN finora.holds ON holds.id = entries.hold_id;\n"
+const ledgerQuery = "SELECT sum(amount) FROM app.entries JOIN app.holds ON holds.id = entries.hold_id;\n"
 
 func writeTree(t *testing.T, config string, sql string) string {
 	t.Helper()
@@ -25,7 +25,7 @@ func writeTree(t *testing.T, config string, sql string) string {
 }
 
 func TestRun_WithListedTenantlessTables_ReportsNothing(t *testing.T) {
-	config := "tenantless:\n  - table: finora.entries\n    reason: ledger rows belong to the single operator\n  - table: finora.holds\n    reason: holds belong to the single operator\n"
+	config := "tenantless:\n  - table: app.entries\n    reason: ledger rows belong to the single operator\n  - table: app.holds\n    reason: holds belong to the single operator\n"
 	dir := writeTree(t, config, ledgerQuery)
 	var out bytes.Buffer
 
@@ -37,7 +37,7 @@ func TestRun_WithListedTenantlessTables_ReportsNothing(t *testing.T) {
 }
 
 func TestRun_WithOneTableUnlisted_ReportsTenantPredicate(t *testing.T) {
-	config := "tenantless:\n  - table: finora.entries\n    reason: ledger rows belong to the single operator\n"
+	config := "tenantless:\n  - table: app.entries\n    reason: ledger rows belong to the single operator\n"
 	dir := writeTree(t, config, ledgerQuery)
 	var out bytes.Buffer
 
@@ -60,19 +60,19 @@ func TestRun_WithoutConfig_ReportsTenantPredicate(t *testing.T) {
 }
 
 func TestRun_WithEntryWithoutReason_FailsConfig(t *testing.T) {
-	config := "tenantless:\n  - table: finora.entries\n"
+	config := "tenantless:\n  - table: app.entries\n"
 	dir := writeTree(t, config, ledgerQuery)
 	var out bytes.Buffer
 
 	code := run([]string{"-config", filepath.Join(dir, configName), dir}, &out)
 
-	if code != 2 || !strings.Contains(out.String(), "finora.entries") || !strings.Contains(out.String(), "reason") {
-		t.Fatalf("code = %d out = %q; want 2 naming finora.entries and the missing reason", code, out.String())
+	if code != 2 || !strings.Contains(out.String(), "app.entries") || !strings.Contains(out.String(), "reason") {
+		t.Fatalf("code = %d out = %q; want 2 naming app.entries and the missing reason", code, out.String())
 	}
 }
 
 func TestRun_WithUnknownConfigField_FailsConfig(t *testing.T) {
-	config := "tenantles:\n  - table: finora.entries\n    reason: typo in the key\n"
+	config := "tenantles:\n  - table: app.entries\n    reason: typo in the key\n"
 	dir := writeTree(t, config, ledgerQuery)
 	var out bytes.Buffer
 

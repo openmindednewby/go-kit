@@ -25,12 +25,12 @@ func run(args []string, out io.Writer) int {
 	if err := flags.Parse(args); err != nil {
 		return exitConfig
 	}
-	tenantless, err := loadTenantless(*configPath)
+	tenantless, modules, err := loadConfig(*configPath)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, err)
 		return exitConfig
 	}
-	checker := sqlvet.NewChecker(tenantless)
+	checker := checkers{sqlvet.NewChecker(tenantless), sqlvet.NewModuleChecker(modules)}
 	roots := flags.Args()
 	if len(roots) == 0 {
 		roots = []string{"."}
@@ -53,7 +53,7 @@ func run(args []string, out io.Writer) int {
 	return 0
 }
 
-func walk(checker sqlvet.Checker, root string) ([]sqlvet.Finding, error) {
+func walk(checker fileChecker, root string) ([]sqlvet.Finding, error) {
 	var findings []sqlvet.Finding
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -73,7 +73,7 @@ func walk(checker sqlvet.Checker, root string) ([]sqlvet.Finding, error) {
 	return findings, err
 }
 
-func checkFile(checker sqlvet.Checker, name, base string) ([]sqlvet.Finding, error) {
+func checkFile(checker fileChecker, name, base string) ([]sqlvet.Finding, error) {
 	isSQL := strings.HasSuffix(base, ".sql")
 	isGo := strings.HasSuffix(base, ".go") && !strings.HasSuffix(base, "_test.go")
 	if !isSQL && !isGo {

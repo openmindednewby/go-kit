@@ -40,8 +40,11 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{Registry: m.registry})
 }
 
-// Register adds a service collector to the registry, so the same Handler serves it on /metrics.
+// Register adds a service collector to the registry, so the same Handler serves it on /metrics; an unbounded label is refused.
 func (m *Metrics) Register(c prometheus.Collector) error {
+	if err := checkLabels(c); err != nil {
+		return err
+	}
 	if err := m.registry.Register(c); err != nil {
 		return fmt.Errorf("telemetry: register collector: %w", err)
 	}
