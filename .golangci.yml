@@ -58,6 +58,9 @@ linters:
         linters: [funlen, gosec]
       - path: _test\.go
         text: "nopanic|notimenow"
+      - path: pgtest/
+        linters: [gosec]
+        text: "G201|G202"
       - path: (^|/)cmd/
         text: nopanic
       - path: (^|/)clock/

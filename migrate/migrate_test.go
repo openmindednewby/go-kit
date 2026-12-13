@@ -18,8 +18,11 @@ const dsnEnv = "GOKIT_TEST_PG_DSN"
 func liveDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
-	if testing.Short() || dsn == "" {
+	if testing.Short() {
 		t.Skipf("migrate: live Postgres test needs %s and no -short", dsnEnv)
+	}
+	if dsn == "" {
+		t.Fatalf("migrate: %s is empty; the gate starts a Postgres container and sets it", dsnEnv)
 	}
 	return dsn
 }
