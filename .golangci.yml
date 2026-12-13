@@ -22,8 +22,6 @@ linters:
           msg: "nopanic: return an error; panic only in main or tests (GO-1)"
         - pattern: ^time\.Now$
           msg: "notimenow: read the time from go-kit/clock (GO-1)"
-        - pattern: ^goose\.
-          msg: "migrateban: migrations run only through go-kit/migrate in the migrate job (AC-19)"
     depguard:
       rules:
         layerimports:
@@ -42,6 +40,11 @@ linters:
               desc: "wrapperimports: class B pgx only in infra or go-kit/pg (DEP-GOV-1 rule 2)"
             - pkg: github.com/pressly/goose
               desc: "wrapperimports: class B goose only in go-kit/migrate (DEP-GOV-1 rule 2)"
+        migrateban:
+          files: ["$all", "!**/migrate/**"]
+          deny:
+            - pkg: github.com/pressly/goose
+              desc: "migrateban: migrations run only through go-kit/migrate in the migrate job (AC-19)"
         nomapreflect:
           files: ["$all"]
           deny:
@@ -59,5 +62,3 @@ linters:
         text: nopanic
       - path: (^|/)clock/
         text: notimenow
-      - path: (^|/)migrate/
-        text: migrateban
