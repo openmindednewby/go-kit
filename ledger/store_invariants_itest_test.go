@@ -16,8 +16,14 @@ type storeModel struct {
 	db    *pgtest.DB
 	s     *ledger.Store
 	run   string
-	holds []string
-	seq   int
+	holds   []string
+	seq     int
+	settled []settled
+}
+
+type settled struct {
+	key   string
+	steps []ledger.Step
 }
 
 func (m *storeModel) next(prefix string) string {
@@ -53,6 +59,43 @@ func (m *storeModel) release(rt *rapid.T) {
 	_ = m.s.Release(context.Background(), rapid.SampledFrom(m.holds).Draw(rt, "hold"))
 }
 
+func (m *storeModel) settle(rt *rapid.T) {
+	if len(m.holds) == 0 {
+		rt.Skip("no hold")
+	}
+	amount := rapid.Int64Range(1, 300).Draw(rt, "fee")
+	fee, err := ledger.NewJournal(m.next("f"), entry(m.account(rt, "payer"), "EUR", -amount), entry(m.account(rt, "payee"), "EUR", amount))
+	if err != nil {
+		rt.Fatalf("fee journal: %v", err)
+	}
+	steps := []ledger.Step{
+		ledger.CaptureStep(m.next("c"), rapid.SampledFrom(m.holds).Draw(rt, "captured"), m.account(rt, "to"), big.NewInt(rapid.Int64Range(1, 600).Draw(rt, "amount"))),
+		ledger.PostStep(fee),
+		ledger.ReleaseStep(rapid.SampledFrom(m.holds).Draw(rt, "released")),
+	}
+	key := m.next("s")
+	before := m.db.Count(m.t, "SELECT count(*) FROM ledger.journals")
+	if err := m.s.Settle(context.Background(), key, steps); err != nil {
+		if after := m.db.Count(m.t, "SELECT count(*) FROM ledger.journals"); after != before {
+			rt.Fatalf("failed settle %v left %d journals behind; want all rolled back", err, after-before)
+		}
+		return
+	}
+	m.settled = append(m.settled, settled{key: key, steps: steps})
+}
+
+func (m *storeModel) replay(rt *rapid.T) {
+	if len(m.settled) == 0 {
+		rt.Skip("no settle")
+	}
+	done := rapid.SampledFrom(m.settled).Draw(rt, "settled")
+	before := m.db.Count(m.t, "SELECT count(*) FROM ledger.journals")
+	err := m.s.Settle(context.Background(), done.key, done.steps)
+	if after := m.db.Count(m.t, "SELECT count(*) FROM ledger.journals"); err != nil || after != before {
+		rt.Fatalf("replayed settle = %v with %d new journals; want nil and 0", err, after-before)
+	}
+}
+
 func (m *storeModel) check(rt *rapid.T) {
 	negative := m.db.Count(m.t, "SELECT count(*) FROM ledger.holds WHERE amount - captured < 0 OR captured < 0")
 	unbalanced := m.db.Count(m.t, "SELECT count(*) FROM (SELECT journal_id FROM ledger.entries GROUP BY journal_id, asset HAVING sum(amount) <> 0) u")
@@ -80,7 +123,7 @@ func TestStore_WithRandomHoldSequences_KeepsHoldInvariants(t *testing.T) {
 			rt.Fatalf("seed journal refused: %v", err)
 		}
 		rt.Repeat(map[string]func(*rapid.T){
-			"hold": m.hold, "capture": m.capture, "release": m.release, "": m.check,
+			"hold": m.hold, "capture": m.capture, "release": m.release, "settle": m.settle, "replay": m.replay, "": m.check,
 		})
 	})
 }
