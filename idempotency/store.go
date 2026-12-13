@@ -14,7 +14,13 @@ import (
 	"github.com/openmindednewby/go-kit/pg"
 )
 
-var errNotStored = errors.New("idempotency: key not stored")
+// MinPruneAge is the shortest retention Prune accepts; it stays far above any claim lease, so a running claim is never pruned.
+const MinPruneAge = time.Hour
+
+var (
+	ErrRetentionTooShort = errors.New("idempotency: prune retention is under MinPruneAge")
+	errNotStored         = errors.New("idempotency: key not stored")
+)
 
 type Store struct {
 	pool *pg.Pool
@@ -55,6 +61,9 @@ func NewStore(pool *pg.Pool) *Store {
 
 // Prune deletes keys completed, or claimed and never completed, more than olderThan ago by database time, and returns the count.
 func (s *Store) Prune(ctx context.Context, olderThan time.Duration) (int64, error) {
+	if olderThan < MinPruneAge {
+		return 0, fmt.Errorf("%w: %s", ErrRetentionTooShort, olderThan)
+	}
 	tag, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE completed_at < now() - make_interval(secs => $1) "+
 		"OR (status_code IS NULL AND claimed_at < now() - make_interval(secs => $1))", olderThan.Seconds())
 	if err != nil {
@@ -67,7 +76,7 @@ func (s *Store) claim(ctx context.Context, k storedKey, hash []byte, lease time.
 	token := claimToken{storedKey: k}
 	err := s.pool.QueryRow(ctx, "INSERT INTO idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash) "+
 		"VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, user_sub, route, idem_key) "+
-		"DO UPDATE SET claimed_at = now(), claim_version = idempotency_keys.claim_version + 1 "+
+		"DO UPDATE SET claimed_at = now(), claim_version = nextval('idempotency_claim_version_seq') "+
 		"WHERE idempotency_keys.status_code IS NULL AND idempotency_keys.request_hash = EXCLUDED.request_hash "+
 		"AND idempotency_keys.claimed_at < now() - make_interval(secs => $6) RETURNING claim_version",
 		k.subject.TenantID, k.subject.UserSub, k.route, k.key, hash, lease.Seconds()).Scan(&token.version)
