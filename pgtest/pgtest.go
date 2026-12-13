@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/openmindednewby/go-kit/migrate"
@@ -13,12 +14,14 @@ import (
 const DSNEnv = "GOKIT_TEST_PG_DSN"
 
 type DB struct {
-	pool   *pg.Pool
-	admin  *pg.Pool
-	trace  *recorder
-	names  names
-	appDSN string
-	migDSN string
+	pool     *pg.Pool
+	poolOnce sync.Once
+	t        testing.TB
+	admin    *pg.Pool
+	trace    *recorder
+	names    names
+	appDSN   string
+	migDSN   string
 }
 
 func New(t testing.TB, migrations fs.FS) *DB {
@@ -38,16 +41,22 @@ func New(t testing.TB, migrations fs.FS) *DB {
 			t.Fatalf("pgtest: migrate: %v", err)
 		}
 	}
-	pool, err := pg.Open(ctx, d.appDSN, pg.WithTracer(d.trace))
-	if err != nil {
-		t.Fatalf("pgtest: open app pool: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	d.pool = pool
+	d.t = t
 	return d
 }
 
-func (d *DB) Pool() *pg.Pool { return d.pool }
+// Pool opens the app-role pool (with the query recorder) on first use, so an unused DB holds no app connection.
+func (d *DB) Pool() *pg.Pool {
+	d.poolOnce.Do(func() {
+		pool, err := pg.Open(context.Background(), d.appDSN, pg.WithTracer(d.trace))
+		if err != nil {
+			d.t.Fatalf("pgtest: open app pool: %v", err)
+		}
+		d.t.Cleanup(pool.Close)
+		d.pool = pool
+	})
+	return d.pool
+}
 
 func (d *DB) AppDSN() string { return d.appDSN }
 

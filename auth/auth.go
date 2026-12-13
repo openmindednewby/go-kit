@@ -88,7 +88,7 @@ func (v *verifier) check(c rawClaims) (Claims, error) {
 	case c.Sub == "":
 		return Claims{}, fmt.Errorf("%w: subject", ErrInvalidToken)
 	}
-	out := Claims{Subject: c.Sub, TenantID: c.TenantID, Issuer: c.Iss, Audience: c.Aud, Roles: c.RealmAccess.Roles, ACR: c.ACR}
+	out := Claims{Subject: c.Sub, TenantID: c.TenantID, Issuer: c.Iss, Audience: c.Aud, Roles: append(append([]string(nil), c.RealmAccess.Roles...), c.Roles...), ACR: c.ACR}
 	if c.AuthTime > 0 {
 		out.AuthTime = time.Unix(c.AuthTime, 0).UTC()
 	}

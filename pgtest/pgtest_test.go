@@ -108,3 +108,14 @@ func readLabel(t *testing.T, db *pgtest.DB, label string) {
 		t.Fatalf("read: %v", err)
 	}
 }
+
+func TestNew_WithoutPoolUse_HoldsNoAppConnection(t *testing.T) {
+	t.Parallel()
+	db := pgtest.New(t, nil)
+
+	n := db.Count(t, "SELECT count(*) FROM pg_stat_activity WHERE usename = $1", db.AppRole())
+
+	if n != 0 {
+		t.Fatalf("app connections held by pgtest = %d, want 0 until Pool() is used", n)
+	}
+}

@@ -46,6 +46,7 @@ type rawClaims struct {
 	ACR         string      `json:"acr"`
 	AuthTime    int64       `json:"auth_time"`
 	RealmAccess realmAccess `json:"realm_access"`
+	Roles       []string    `json:"roles"`
 }
 
 type token struct {

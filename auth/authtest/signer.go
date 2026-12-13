@@ -22,17 +22,18 @@ const (
 )
 
 type Token struct {
-	Issuer     string
-	Audience   string
-	Subject    string
-	TenantID   string
-	OmitTenant bool
-	Roles      []string
-	ACR        string
-	AuthTime   time.Time
-	ExpiresAt  time.Time
-	Alg        string
-	KeyID      string
+	Issuer        string
+	Audience      string
+	Subject       string
+	TenantID      string
+	OmitTenant    bool
+	Roles         []string
+	TopLevelRoles bool
+	ACR           string
+	AuthTime      time.Time
+	ExpiresAt     time.Time
+	Alg           string
+	KeyID         string
 }
 
 type Signer struct {
@@ -90,6 +91,10 @@ func (s *Signer) claims(t Token) map[string]any {
 	}
 	c := map[string]any{"iss": orDefault(t.Issuer, s.issuer), "aud": t.Audience, "sub": t.Subject, "exp": exp.Unix(),
 		"iat": s.clock.Now().Unix(), "realm_access": map[string][]string{"roles": t.Roles}}
+	if t.TopLevelRoles {
+		delete(c, "realm_access")
+		c["roles"] = t.Roles
+	}
 	if !t.OmitTenant {
 		c["tenant_id"] = t.TenantID
 	}

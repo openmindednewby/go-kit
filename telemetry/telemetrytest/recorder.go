@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/openmindednewby/go-kit/telemetry"
 )
 
 type Recorder struct {
@@ -24,7 +26,7 @@ func (r *Recorder) Write(p []byte) (int, error) {
 }
 
 func (r *Recorder) Logger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(r, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return telemetry.NewLogger(slog.NewJSONHandler(r, &slog.HandlerOptions{Level: slog.LevelDebug}), r)
 }
 
 func (r *Recorder) Lines() []string {
