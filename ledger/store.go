@@ -27,11 +27,9 @@ func (s *Store) Post(ctx context.Context, j Journal) error {
 		return err
 	}
 	return s.pool.InTx(ctx, func(tx pg.Tx) error {
-		var id int64
-		err := tx.QueryRow(ctx, "WITH inserted AS (INSERT INTO ledger.journals (idem_key) VALUES ($1) ON CONFLICT (idem_key) DO NOTHING RETURNING id) "+
-			"SELECT COALESCE((SELECT id FROM inserted), 0)", j.Key).Scan(&id)
+		id, err := insertJournal(ctx, tx, j.Key)
 		if err != nil {
-			return fmt.Errorf("ledger: insert journal: %w", err)
+			return err
 		}
 		if id == 0 {
 			return matchStored(ctx, tx, j)
@@ -42,13 +40,7 @@ func (s *Store) Post(ctx context.Context, j Journal) error {
 		if err := s.checkDebits(ctx, tx, j); err != nil {
 			return err
 		}
-		for _, e := range j.Entries {
-			if _, err := tx.Exec(ctx, "INSERT INTO ledger.entries (journal_id, account, asset, book, amount) VALUES ($1, $2, $3, $4, $5::numeric)",
-				id, e.Account, e.Asset, string(e.Book), e.Amount.String()); err != nil {
-				return fmt.Errorf("ledger: insert entry: %w", err)
-			}
-		}
-		return nil
+		return insertEntries(ctx, tx, id, j.Entries)
 	})
 }
 
@@ -134,13 +126,37 @@ func availableIn(ctx context.Context, q pg.Tx, at position) (*big.Int, error) {
 	var text string
 	err := q.QueryRow(ctx,
 		"SELECT ((SELECT COALESCE(sum(amount), 0) FROM ledger.entries WHERE account = $1 AND asset = $2) - "+
-			"(SELECT COALESCE(sum(amount), 0) FROM ledger.holds WHERE account = $1 AND asset = $2))::text", at.account, at.asset).Scan(&text)
+			"(SELECT COALESCE(sum(amount - captured), 0) FROM ledger.holds WHERE account = $1 AND asset = $2 AND released_at IS NULL))::text", at.account, at.asset).Scan(&text)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: read available: %w", err)
 	}
+	return parseAmount(text)
+}
+
+func insertJournal(ctx context.Context, tx pg.Tx, key string) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, "WITH inserted AS (INSERT INTO ledger.journals (idem_key) VALUES ($1) ON CONFLICT (idem_key) DO NOTHING RETURNING id) "+
+		"SELECT COALESCE((SELECT id FROM inserted), 0)", key).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("ledger: insert journal: %w", err)
+	}
+	return id, nil
+}
+
+func insertEntries(ctx context.Context, tx pg.Tx, journalID int64, entries []Entry) error {
+	for _, e := range entries {
+		if _, err := tx.Exec(ctx, "INSERT INTO ledger.entries (journal_id, account, asset, book, amount) VALUES ($1, $2, $3, $4, $5::numeric)",
+			journalID, e.Account, e.Asset, string(e.Book), e.Amount.String()); err != nil {
+			return fmt.Errorf("ledger: insert entry: %w", err)
+		}
+	}
+	return nil
+}
+
+func parseAmount(text string) (*big.Int, error) {
 	v, ok := new(big.Int).SetString(text, 10)
 	if !ok {
-		return nil, fmt.Errorf("ledger: available %q is not an integer", text)
+		return nil, fmt.Errorf("ledger: amount %q is not an integer", text)
 	}
 	return v, nil
 }
