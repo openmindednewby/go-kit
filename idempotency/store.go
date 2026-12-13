@@ -53,9 +53,10 @@ func NewStore(pool *pg.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-// Prune deletes completed keys whose response was stored more than olderThan ago, by database time, and returns the count.
+// Prune deletes keys completed, or claimed and never completed, more than olderThan ago by database time, and returns the count.
 func (s *Store) Prune(ctx context.Context, olderThan time.Duration) (int64, error) {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE completed_at < now() - make_interval(secs => $1)", olderThan.Seconds())
+	tag, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE completed_at < now() - make_interval(secs => $1) "+
+		"OR (status_code IS NULL AND claimed_at < now() - make_interval(secs => $1))", olderThan.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("idempotency: prune keys: %w", err)
 	}
