@@ -1,8 +1,14 @@
 package problem
 
-import "net/http"
+import (
+	"encoding/json"
+	"net/http"
+)
 
-const ContentType = "application/problem+json"
+const (
+	ContentType = "application/problem+json"
+	AboutBlank  = "about:blank"
+)
 
 type FieldError struct {
 	Field  string `json:"field"`
@@ -18,6 +24,14 @@ type Details struct {
 	Errors   []FieldError `json:"errors,omitempty"`
 }
 
-func Write(w http.ResponseWriter, _ Details) {
-	w.WriteHeader(http.StatusNotImplemented)
+func Write(w http.ResponseWriter, d Details) {
+	if d.Type == "" {
+		d.Type = AboutBlank
+	}
+	if d.Status == 0 {
+		d.Status = http.StatusInternalServerError
+	}
+	w.Header().Set("Content-Type", ContentType)
+	w.WriteHeader(d.Status)
+	_ = json.NewEncoder(w).Encode(d)
 }

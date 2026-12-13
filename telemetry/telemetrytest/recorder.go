@@ -3,13 +3,16 @@ package telemetrytest
 import (
 	"bytes"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 )
 
 type Recorder struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	names []string
+	attrs []string
 }
 
 func New() *Recorder { return &Recorder{} }
@@ -34,8 +37,26 @@ func (r *Recorder) Lines() []string {
 	return strings.Split(text, "\n")
 }
 
-func (r *Recorder) Record(string, map[string]string) {}
+func (r *Recorder) Record(name string, attributes map[string]string) {
+	pairs := make([]string, 0, len(attributes))
+	for k, v := range attributes {
+		pairs = append(pairs, k+"="+v)
+	}
+	sort.Strings(pairs)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.names = append(r.names, name)
+	r.attrs = append(r.attrs, pairs...)
+}
 
-func (r *Recorder) SpanNames() []string { return nil }
+func (r *Recorder) SpanNames() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.names...)
+}
 
-func (r *Recorder) SpanAttributes() []string { return nil }
+func (r *Recorder) SpanAttributes() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.attrs...)
+}

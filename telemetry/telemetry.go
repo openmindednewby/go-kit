@@ -1,6 +1,11 @@
 package telemetry
 
-import "log/slog"
+import (
+	"encoding/json"
+	"log/slog"
+)
+
+const RedactedText = "[redacted]"
 
 type SpanRecorder interface {
 	Record(name string, attributes map[string]string)
@@ -16,3 +21,9 @@ type Redacted[T any] struct {
 }
 
 func Redact[T any](v T) Redacted[T] { return Redacted[T]{Value: v} }
+
+func (Redacted[T]) LogValue() slog.Value { return slog.StringValue(RedactedText) }
+
+func (Redacted[T]) String() string { return RedactedText }
+
+func (Redacted[T]) MarshalJSON() ([]byte, error) { return json.Marshal(RedactedText) }
