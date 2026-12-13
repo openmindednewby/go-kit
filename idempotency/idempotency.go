@@ -100,7 +100,7 @@ func (g *guarded) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	hash := sha256.Sum256(body)
 	k := storedKey{subject: subject, route: g.opts.Route, key: key}
-	claimed, err := g.store.claim(r.Context(), k, hash[:], g.lease())
+	token, claimed, err := g.store.claim(r.Context(), k, hash[:], g.lease())
 	if err != nil {
 		reject(w, http.StatusInternalServerError, "Idempotency store unavailable", "")
 		return
@@ -109,7 +109,7 @@ func (g *guarded) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.replay(w, r, k, hash[:])
 		return
 	}
-	g.run(w, r, k)
+	g.run(w, r, token)
 }
 
 func (g *guarded) identify(r *http.Request) (Subject, bool) {
@@ -120,15 +120,15 @@ func (g *guarded) identify(r *http.Request) (Subject, bool) {
 	return s, ok && s.TenantID != "" && s.UserSub != ""
 }
 
-func (g *guarded) run(w http.ResponseWriter, r *http.Request, k storedKey) {
+func (g *guarded) run(w http.ResponseWriter, r *http.Request, t claimToken) {
 	rec := &recorder{header: http.Header{}}
 	g.next.ServeHTTP(rec, r)
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), finishTimeout)
 	defer cancel()
 	if rec.code() >= http.StatusInternalServerError {
-		_ = g.store.release(finishCtx, k)
+		_ = g.store.release(finishCtx, t)
 	} else {
-		_ = g.store.complete(finishCtx, k, response{status: rec.code(), contentType: rec.header.Get("Content-Type"), body: rec.body.Bytes()})
+		_ = g.store.complete(finishCtx, t, response{status: rec.code(), contentType: rec.header.Get("Content-Type"), body: rec.body.Bytes()})
 	}
 	rec.flushTo(w)
 }
