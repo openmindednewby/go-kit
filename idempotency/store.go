@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/openmindednewby/go-kit/pg"
 )
@@ -44,9 +45,21 @@ func NewStore(pool *pg.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-func (s *Store) claim(ctx context.Context, k storedKey, hash []byte) (bool, error) {
+// Prune deletes completed keys whose response was stored more than olderThan ago, by database time, and returns the count.
+func (s *Store) Prune(ctx context.Context, olderThan time.Duration) (int64, error) {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE completed_at < now() - make_interval(secs => $1)", olderThan.Seconds())
+	if err != nil {
+		return 0, fmt.Errorf("idempotency: prune keys: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) claim(ctx context.Context, k storedKey, hash []byte, lease time.Duration) (bool, error) {
 	tag, err := s.pool.Exec(ctx, "INSERT INTO idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash) "+
-		"VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", k.subject.TenantID, k.subject.UserSub, k.route, k.key, hash)
+		"VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, user_sub, route, idem_key) DO UPDATE SET claimed_at = now() "+
+		"WHERE idempotency_keys.status_code IS NULL AND idempotency_keys.request_hash = EXCLUDED.request_hash "+
+		"AND idempotency_keys.claimed_at < now() - make_interval(secs => $6)",
+		k.subject.TenantID, k.subject.UserSub, k.route, k.key, hash, lease.Seconds())
 	if err != nil {
 		return false, fmt.Errorf("idempotency: claim key: %w", err)
 	}

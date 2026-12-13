@@ -12,7 +12,7 @@ import (
 
 var (
 	statement   = regexp.MustCompile(`(?is)^\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b`)
-	tableRef    = regexp.MustCompile(`(?i)\b(FROM|UPDATE|INTO|JOIN)\s+[a-z_"]`)
+	tableRef    = regexp.MustCompile(`(?i)\b(?:FROM|UPDATE|INTO|JOIN)\s+("?[a-z_][a-z0-9_$]*"?(?:\s*\.\s*"?[a-z_][a-z0-9_$]*"?)?)`)
 	tenantRef   = regexp.MustCompile(`(?i)\btenant_id\b`)
 	lineComment = regexp.MustCompile(`--[^\n]*`)
 )
@@ -26,17 +26,46 @@ func (f Finding) String() string {
 	return fmt.Sprintf("%s:%d: tenantpredicate: query reads or writes a table without a tenant_id predicate", f.File, f.Line)
 }
 
-func Unscoped(query string) bool {
-	q := lineComment.ReplaceAllString(query, "")
-	return statement.MatchString(q) && tableRef.MatchString(q) && !tenantRef.MatchString(q)
+// Checker reports queries without a tenant_id predicate unless every table they touch is listed as tenantless.
+type Checker struct {
+	tenantless map[string]bool
 }
 
-func CheckSQL(name string, src []byte) []Finding {
+// NewChecker returns a Checker that passes queries touching only the given schema-qualified tenantless tables.
+func NewChecker(tenantless []string) Checker {
+	set := make(map[string]bool, len(tenantless))
+	for _, table := range tenantless {
+		set[normalizeTable(table)] = true
+	}
+	return Checker{tenantless: set}
+}
+
+func Unscoped(query string) bool { return Checker{}.Unscoped(query) }
+
+func CheckSQL(name string, src []byte) []Finding { return Checker{}.CheckSQL(name, src) }
+
+func CheckGo(name string, src []byte) ([]Finding, error) { return Checker{}.CheckGo(name, src) }
+
+func (c Checker) Unscoped(query string) bool {
+	q := lineComment.ReplaceAllString(query, "")
+	if !statement.MatchString(q) || tenantRef.MatchString(q) {
+		return false
+	}
+	tables := tableRef.FindAllStringSubmatch(q, -1)
+	for _, table := range tables {
+		if !c.tenantless[normalizeTable(table[1])] {
+			return true
+		}
+	}
+	return false
+}
+
+func (c Checker) CheckSQL(name string, src []byte) []Finding {
 	var findings []Finding
 	line := 1
 	for stmt := range strings.SplitSeq(string(src), ";") {
 		start := line + leadingNewlines(stmt)
-		if Unscoped(stmt) {
+		if c.Unscoped(stmt) {
 			findings = append(findings, Finding{File: name, Line: start})
 		}
 		line += strings.Count(stmt, "\n")
@@ -44,7 +73,7 @@ func CheckSQL(name string, src []byte) []Finding {
 	return findings
 }
 
-func CheckGo(name string, src []byte) ([]Finding, error) {
+func (c Checker) CheckGo(name string, src []byte) ([]Finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
 	if err != nil {
@@ -64,12 +93,16 @@ func CheckGo(name string, src []byte) ([]Finding, error) {
 		if !folded {
 			return true
 		}
-		if Unscoped(value) {
+		if c.Unscoped(value) {
 			findings = append(findings, Finding{File: name, Line: fset.Position(expr.Pos()).Line})
 		}
 		return false
 	})
 	return findings, nil
+}
+
+func normalizeTable(name string) string {
+	return strings.ToLower(strings.NewReplacer(`"`, "", " ", "", "\t", "", "\n", "").Replace(name))
 }
 
 func leadingNewlines(stmt string) int {

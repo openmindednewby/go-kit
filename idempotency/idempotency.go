@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"time"
 
 	"github.com/openmindednewby/go-kit/httpx/problem"
 )
@@ -17,6 +19,9 @@ const (
 	HeaderKey  = "Idempotency-Key"
 	maxKeyLen  = 255
 	maxBodyLen = 1 << 20
+
+	DefaultLease  = 30 * time.Second
+	finishTimeout = 5 * time.Second
 )
 
 var ErrUnguardedMoneyRoute = errors.New("idempotency: money-moving route without the idempotency middleware")
@@ -32,6 +37,7 @@ type Subject struct {
 type Options struct {
 	Route    string
 	Identity func(*http.Request) (Subject, bool)
+	Lease    time.Duration
 }
 
 type Route struct {
@@ -94,7 +100,7 @@ func (g *guarded) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	hash := sha256.Sum256(body)
 	k := storedKey{subject: subject, route: g.opts.Route, key: key}
-	claimed, err := g.store.claim(r.Context(), k, hash[:])
+	claimed, err := g.store.claim(r.Context(), k, hash[:], g.lease())
 	if err != nil {
 		reject(w, http.StatusInternalServerError, "Idempotency store unavailable", "")
 		return
@@ -117,12 +123,21 @@ func (g *guarded) identify(r *http.Request) (Subject, bool) {
 func (g *guarded) run(w http.ResponseWriter, r *http.Request, k storedKey) {
 	rec := &recorder{header: http.Header{}}
 	g.next.ServeHTTP(rec, r)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), finishTimeout)
+	defer cancel()
 	if rec.code() >= http.StatusInternalServerError {
-		_ = g.store.release(r.Context(), k)
+		_ = g.store.release(finishCtx, k)
 	} else {
-		_ = g.store.complete(r.Context(), k, response{status: rec.code(), contentType: rec.header.Get("Content-Type"), body: rec.body.Bytes()})
+		_ = g.store.complete(finishCtx, k, response{status: rec.code(), contentType: rec.header.Get("Content-Type"), body: rec.body.Bytes()})
 	}
 	rec.flushTo(w)
+}
+
+func (g *guarded) lease() time.Duration {
+	if g.opts.Lease > 0 {
+		return g.opts.Lease
+	}
+	return DefaultLease
 }
 
 func (g *guarded) replay(w http.ResponseWriter, r *http.Request, k storedKey, hash []byte) {
