@@ -22,7 +22,7 @@ linters:
           msg: "nopanic: return an error; panic only in main or tests (GO-1)"
         - pattern: ^time\.Now$
           msg: "notimenow: read the time from go-kit/clock (GO-1)"
-        - pattern: ^goose\.
+        - pattern: ^github\.com/pressly/goose(/v[0-9]+)?\.
           msg: "migrateban: migrations run only through go-kit/migrate in the migrate job (AC-19)"
     depguard:
       rules:
