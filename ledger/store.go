@@ -26,22 +26,7 @@ func (s *Store) Post(ctx context.Context, j Journal) error {
 	if err := s.cfg.Allow(j.book()); err != nil {
 		return err
 	}
-	return s.pool.InTx(ctx, func(tx pg.Tx) error {
-		id, err := insertJournal(ctx, tx, j.Key)
-		if err != nil {
-			return err
-		}
-		if id == 0 {
-			return matchStored(ctx, tx, j)
-		}
-		if err := bindBooks(ctx, tx, j.Entries); err != nil {
-			return err
-		}
-		if err := s.checkDebits(ctx, tx, j); err != nil {
-			return err
-		}
-		return insertEntries(ctx, tx, id, j.Entries)
-	})
+	return s.pool.InTx(ctx, func(tx pg.Tx) error { return s.postIn(ctx, tx, j) })
 }
 
 // Hold reserves amount of the account's available balance; parallel holds on one balance serialize.
@@ -78,6 +63,23 @@ func (s *Store) Hold(ctx context.Context, holdID, account, asset string, book Bo
 // Available returns the entries total minus open holds for one account and asset.
 func (s *Store) Available(ctx context.Context, account, asset string) (*big.Int, error) {
 	return availableIn(ctx, s.pool, position{account: account, asset: asset})
+}
+
+func (s *Store) postIn(ctx context.Context, tx pg.Tx, j Journal) error {
+	id, err := insertJournal(ctx, tx, j.Key)
+	if err != nil {
+		return err
+	}
+	if id == 0 {
+		return matchStored(ctx, tx, j)
+	}
+	if err := bindBooks(ctx, tx, j.Entries); err != nil {
+		return err
+	}
+	if err := s.checkDebits(ctx, tx, j); err != nil {
+		return err
+	}
+	return insertEntries(ctx, tx, id, j.Entries)
 }
 
 func (s *Store) checkDebits(ctx context.Context, tx pg.Tx, j Journal) error {

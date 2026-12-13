@@ -16,9 +16,9 @@ type storeModel struct {
 	db    *pgtest.DB
 	s     *ledger.Store
 	run   string
-	holds   []string
-	seq     int
-	settled []settled
+	holds []string
+	seq   int
+	done  []settled
 }
 
 type settled struct {
@@ -81,16 +81,16 @@ func (m *storeModel) settle(rt *rapid.T) {
 		}
 		return
 	}
-	m.settled = append(m.settled, settled{key: key, steps: steps})
+	m.done = append(m.done, settled{key: key, steps: steps})
 }
 
 func (m *storeModel) replay(rt *rapid.T) {
-	if len(m.settled) == 0 {
+	if len(m.done) == 0 {
 		rt.Skip("no settle")
 	}
-	done := rapid.SampledFrom(m.settled).Draw(rt, "settled")
+	prior := rapid.SampledFrom(m.done).Draw(rt, "settled")
 	before := m.db.Count(m.t, "SELECT count(*) FROM ledger.journals")
-	err := m.s.Settle(context.Background(), done.key, done.steps)
+	err := m.s.Settle(context.Background(), prior.key, prior.steps)
 	if after := m.db.Count(m.t, "SELECT count(*) FROM ledger.journals"); err != nil || after != before {
 		rt.Fatalf("replayed settle = %v with %d new journals; want nil and 0", err, after-before)
 	}
