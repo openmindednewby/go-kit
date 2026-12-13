@@ -1,0 +1,12 @@
+module {{.Module}}
+
+go 1.27
+
+toolchain go1.27.5
+
+require github.com/openmindednewby/go-kit {{.KitVersion}}
+
+tool (
+	github.com/openmindednewby/go-kit/cmd/housevet
+	github.com/openmindednewby/go-kit/cmd/sqlvet
+)

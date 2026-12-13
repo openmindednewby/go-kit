@@ -1,0 +1,15 @@
+package app
+
+import "{{.Module}}/internal/{{.Feature}}/domain"
+
+type Service struct{}
+
+func NewService() *Service { return &Service{} }
+
+func (s *Service) Greeting(raw string) (string, error) {
+	name, err := domain.NewName(raw)
+	if err != nil {
+		return "", err
+	}
+	return "hello " + string(name), nil
+}

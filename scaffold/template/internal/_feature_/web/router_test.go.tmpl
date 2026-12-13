@@ -1,0 +1,33 @@
+package web_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"{{.Module}}/internal/{{.Feature}}/app"
+	"{{.Module}}/internal/{{.Feature}}/web"
+)
+
+func TestRoutes_WithValidName_Returns200Greeting(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/hello/ada", nil)
+
+	web.Routes(app.NewService()).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"greeting":"hello ada"`) {
+		t.Fatalf("got %d %s; want 200 hello ada", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRoutes_WithTooLongName_Returns400Problem(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/hello/"+strings.Repeat("a", 65), nil)
+
+	web.Routes(app.NewService()).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest || rec.Header().Get("Content-Type") != "application/problem+json" {
+		t.Fatalf("got %d %q; want 400 application/problem+json", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}

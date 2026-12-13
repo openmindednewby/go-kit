@@ -1,0 +1,20 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+)
+
+const MaxNameLength = 64
+
+var ErrInvalidName = errors.New("domain: name is empty or longer than 64 characters")
+
+type Name string
+
+func NewName(raw string) (Name, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > MaxNameLength {
+		return "", ErrInvalidName
+	}
+	return Name(trimmed), nil
+}

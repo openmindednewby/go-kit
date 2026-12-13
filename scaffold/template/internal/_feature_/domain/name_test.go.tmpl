@@ -1,0 +1,29 @@
+package domain_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"{{.Module}}/internal/{{.Feature}}/domain"
+)
+
+func TestNewName_WithPaddedName_ReturnsTrimmed(t *testing.T) {
+	raw := "  ada  "
+
+	name, err := domain.NewName(raw)
+
+	if err != nil || name != "ada" {
+		t.Fatalf("NewName(%q) = %q, %v; want ada, nil", raw, name, err)
+	}
+}
+
+func TestNewName_WithEmptyOrTooLong_ReturnsErrInvalidName(t *testing.T) {
+	inputs := []string{"", "   ", strings.Repeat("a", domain.MaxNameLength+1)}
+
+	for _, raw := range inputs {
+		if _, err := domain.NewName(raw); !errors.Is(err, domain.ErrInvalidName) {
+			t.Errorf("NewName(%q) error = %v; want ErrInvalidName", raw, err)
+		}
+	}
+}
