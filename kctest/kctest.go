@@ -32,7 +32,6 @@ const (
 	startTimeout = 150 * time.Second
 	totpPeriod   = 30
 	totpModulo   = 1000000
-	totpWindow   = 1
 )
 
 var errTokenRefused = errors.New("kctest: token request refused")
@@ -171,13 +170,11 @@ func (r *Realm) claimStep(secret string, current int64) (string, bool) {
 	if r.used[secret] == nil {
 		r.used[secret] = map[int64]bool{}
 	}
-	for step := current; step <= current+totpWindow; step++ {
-		if !r.used[secret][step] {
-			r.used[secret][step] = true
-			return TOTP(secret, time.Unix(step*totpPeriod, 0)), true
-		}
+	if r.used[secret][current] {
+		return "", false
 	}
-	return "", false
+	r.used[secret][current] = true
+	return TOTP(secret, time.Unix(current*totpPeriod, 0)), true
 }
 
 func (r *Realm) realmURL() string { return r.base + "/realms/" + r.name }
