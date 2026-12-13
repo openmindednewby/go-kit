@@ -70,7 +70,7 @@ func NewStore(pool *pg.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-// Migrations returns the goose SQL migration for the inbox_events table.
+// Migrations returns the goose SQL migration for the platform.inbox_events table.
 func Migrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {
@@ -155,12 +155,12 @@ func (s *Store) Prune(ctx context.Context, provider string, window time.Duration
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", lockClass, provider); err != nil {
 			return fmt.Errorf("inbox: lock provider: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO inbox_watermarks (provider, pruned_before) VALUES ($1, now() - make_interval(secs => $2))
-			ON CONFLICT (provider) DO UPDATE SET pruned_before = GREATEST(inbox_watermarks.pruned_before, EXCLUDED.pruned_before)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO platform.inbox_watermarks (provider, pruned_before) VALUES ($1, now() - make_interval(secs => $2))
+			ON CONFLICT (provider) DO UPDATE SET pruned_before = GREATEST(platform.inbox_watermarks.pruned_before, EXCLUDED.pruned_before)`,
 			provider, (retentionWindows * window).Seconds()); err != nil {
 			return fmt.Errorf("inbox: move watermark: %w", err)
 		}
-		tag, err := tx.Exec(ctx, `DELETE FROM inbox_events e USING inbox_watermarks w
+		tag, err := tx.Exec(ctx, `DELETE FROM platform.inbox_events e USING platform.inbox_watermarks w
 			WHERE e.provider = $1 AND w.provider = $1 AND e.signed_at < w.pruned_before`, provider)
 		if err != nil {
 			return fmt.Errorf("inbox: prune: %w", err)
@@ -177,14 +177,14 @@ func (s *Store) receive(ctx context.Context, d delivery, process func(context.Co
 			return fmt.Errorf("inbox: lock provider: %w", err)
 		}
 		var pruned bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM inbox_watermarks WHERE provider = $1 AND $2 < pruned_before)",
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM platform.inbox_watermarks WHERE provider = $1 AND $2 < pruned_before)",
 			d.event.Provider, d.signed.at).Scan(&pruned); err != nil {
 			return fmt.Errorf("inbox: read watermark: %w", err)
 		}
 		if pruned {
 			return errPrunedKey
 		}
-		tag, err := tx.Exec(ctx, "INSERT INTO inbox_events (provider, message_hash, event_id, signed_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+		tag, err := tx.Exec(ctx, "INSERT INTO platform.inbox_events (provider, message_hash, event_id, signed_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
 			d.event.Provider, d.signed.key, d.event.ID, d.signed.at)
 		if err != nil {
 			return fmt.Errorf("inbox: record event: %w", err)

@@ -50,7 +50,7 @@ func serveAsync(h http.Handler, key string) chan struct{} {
 
 func expireClaim(t *testing.T, db *pgtest.DB, key string) {
 	t.Helper()
-	if _, err := db.Pool().Exec(context.Background(), "UPDATE idempotency_keys SET claimed_at = now() - interval '1 minute' WHERE idem_key = $1", key); err != nil {
+	if _, err := db.Pool().Exec(context.Background(), "UPDATE platform.idempotency_keys SET claimed_at = now() - interval '1 minute' WHERE idem_key = $1", key); err != nil {
 		t.Fatalf("expire claim: %v", err)
 	}
 }

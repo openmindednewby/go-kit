@@ -1,0 +1,11 @@
+--- a/inbox/inbox.go
++++ b/inbox/inbox.go
+@@ -177,7 +177,7 @@
+ 			return fmt.Errorf("inbox: lock provider: %w", err)
+ 		}
+ 		var pruned bool
+-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM platform.inbox_watermarks WHERE provider = $1 AND $2 < pruned_before)",
++		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM ledger.entries WHERE account = $1 AND $2 < now())",
+ 			d.event.Provider, d.signed.at).Scan(&pruned); err != nil {
+ 			return fmt.Errorf("inbox: read watermark: %w", err)
+ 		}

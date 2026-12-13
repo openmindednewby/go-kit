@@ -28,7 +28,7 @@ func (s *Store) Post(ctx context.Context, j Journal) error {
 	}
 	return s.pool.InTx(ctx, func(tx pg.Tx) error {
 		var id int64
-		err := tx.QueryRow(ctx, "WITH inserted AS (INSERT INTO journals (idem_key) VALUES ($1) ON CONFLICT (idem_key) DO NOTHING RETURNING id) "+
+		err := tx.QueryRow(ctx, "WITH inserted AS (INSERT INTO ledger.journals (idem_key) VALUES ($1) ON CONFLICT (idem_key) DO NOTHING RETURNING id) "+
 			"SELECT COALESCE((SELECT id FROM inserted), 0)", j.Key).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("ledger: insert journal: %w", err)
@@ -43,7 +43,7 @@ func (s *Store) Post(ctx context.Context, j Journal) error {
 			return err
 		}
 		for _, e := range j.Entries {
-			if _, err := tx.Exec(ctx, "INSERT INTO entries (journal_id, account, asset, book, amount) VALUES ($1, $2, $3, $4, $5::numeric)",
+			if _, err := tx.Exec(ctx, "INSERT INTO ledger.entries (journal_id, account, asset, book, amount) VALUES ($1, $2, $3, $4, $5::numeric)",
 				id, e.Account, e.Asset, string(e.Book), e.Amount.String()); err != nil {
 				return fmt.Errorf("ledger: insert entry: %w", err)
 			}
@@ -75,7 +75,7 @@ func (s *Store) Hold(ctx context.Context, holdID, account, asset string, book Bo
 		if available.Cmp(amount) < 0 {
 			return ErrInsufficientFunds
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO holds (hold_id, account, asset, book, amount) VALUES ($1, $2, $3, $4, $5::numeric)",
+		if _, err := tx.Exec(ctx, "INSERT INTO ledger.holds (hold_id, account, asset, book, amount) VALUES ($1, $2, $3, $4, $5::numeric)",
 			holdID, account, asset, string(book), amount.String()); err != nil {
 			return fmt.Errorf("ledger: insert hold: %w", err)
 		}
@@ -133,8 +133,8 @@ func lockPositions(ctx context.Context, tx pg.Tx, positions []position) error {
 func availableIn(ctx context.Context, q pg.Tx, at position) (*big.Int, error) {
 	var text string
 	err := q.QueryRow(ctx,
-		"SELECT ((SELECT COALESCE(sum(amount), 0) FROM entries WHERE account = $1 AND asset = $2) - "+
-			"(SELECT COALESCE(sum(amount), 0) FROM holds WHERE account = $1 AND asset = $2))::text", at.account, at.asset).Scan(&text)
+		"SELECT ((SELECT COALESCE(sum(amount), 0) FROM ledger.entries WHERE account = $1 AND asset = $2) - "+
+			"(SELECT COALESCE(sum(amount), 0) FROM ledger.holds WHERE account = $1 AND asset = $2))::text", at.account, at.asset).Scan(&text)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: read available: %w", err)
 	}

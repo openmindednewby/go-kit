@@ -156,7 +156,7 @@ func TestPrune_WithKeySignedBeforeRetention_RejectsItsReplay(t *testing.T) {
 
 	code := r.send("evt-1", signedAt, body)
 
-	rows := r.db.Count(t, "SELECT count(*) FROM inbox_events")
+	rows := r.db.Count(t, "SELECT count(*) FROM platform.inbox_events")
 	if code != http.StatusUnauthorized || len(r.processed()) != 1 || rows != 0 {
 		t.Fatalf("code %d, processed %d, rows %d; want 401, 1 and 0", code, len(r.processed()), rows)
 	}
@@ -172,7 +172,7 @@ func TestPrune_WithKeyInsideTwiceWindowMargin_KeepsIt(t *testing.T) {
 
 	deleted, err := r.store.Prune(context.Background(), "kyc", window)
 
-	rows := r.db.Count(t, "SELECT count(*) FROM inbox_events")
+	rows := r.db.Count(t, "SELECT count(*) FROM platform.inbox_events")
 	if err != nil || deleted != 0 || rows != 1 {
 		t.Fatalf("err %v, deleted %d, rows %d; want nil, 0 and 1", err, deleted, rows)
 	}

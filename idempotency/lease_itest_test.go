@@ -41,7 +41,7 @@ func counting(effects *atomic.Int32) http.Handler {
 func plantClaim(t *testing.T, db *pgtest.DB, key, age string) {
 	t.Helper()
 	hash := sha256.Sum256([]byte(topUpBody))
-	_, err := db.Pool().Exec(context.Background(), "INSERT INTO idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash, claimed_at) "+
+	_, err := db.Pool().Exec(context.Background(), "INSERT INTO platform.idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash, claimed_at) "+
 		"VALUES ('t1', 'alice', $1, $2, $3, now() - $4::interval)", topUpRoute, key, hash[:], age)
 	if err != nil {
 		t.Fatalf("plant claim: %v", err)
@@ -104,14 +104,14 @@ func TestPrune_WithCompletedKeyOlderThanCutoff_DeletesOnlyIt(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), topUp("key-old"))
 	h.ServeHTTP(httptest.NewRecorder(), topUp("key-new"))
 	plantClaim(t, db, "key-running", "10 minutes")
-	if _, err := db.Pool().Exec(context.Background(), "UPDATE idempotency_keys SET completed_at = now() - interval '2 hours' WHERE idem_key = 'key-old'"); err != nil {
+	if _, err := db.Pool().Exec(context.Background(), "UPDATE platform.idempotency_keys SET completed_at = now() - interval '2 hours' WHERE idem_key = 'key-old'"); err != nil {
 		t.Fatalf("age key-old: %v", err)
 	}
 
 	deleted, err := store.Prune(context.Background(), time.Hour)
 
 	var left []string
-	rows, _ := db.Pool().Query(context.Background(), "SELECT idem_key FROM idempotency_keys ORDER BY idem_key")
+	rows, _ := db.Pool().Query(context.Background(), "SELECT idem_key FROM platform.idempotency_keys ORDER BY idem_key")
 	for rows.Next() {
 		var k string
 		_ = rows.Scan(&k)
@@ -132,7 +132,7 @@ func TestPrune_WithClaimNeverCompletedOlderThanCutoff_DeletesIt(t *testing.T) {
 	deleted, err := store.Prune(context.Background(), time.Hour)
 
 	var left string
-	_ = db.Pool().QueryRow(context.Background(), "SELECT string_agg(idem_key, ',' ORDER BY idem_key) FROM idempotency_keys").Scan(&left)
+	_ = db.Pool().QueryRow(context.Background(), "SELECT string_agg(idem_key, ',' ORDER BY idem_key) FROM platform.idempotency_keys").Scan(&left)
 	if err != nil || deleted != 1 || left != "key-recent" {
 		t.Fatalf("Prune = %d, %v, left %q; want the claim abandoned 2 hours ago deleted and key-recent kept", deleted, err, left)
 	}

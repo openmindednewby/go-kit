@@ -21,12 +21,12 @@ func bindBooks(ctx context.Context, tx pg.Tx, entries []Entry) error {
 	}
 	sort.Strings(accounts)
 	for _, account := range accounts {
-		if _, err := tx.Exec(ctx, "INSERT INTO account_books (account, book) VALUES ($1, $2) ON CONFLICT (account) DO NOTHING",
+		if _, err := tx.Exec(ctx, "INSERT INTO ledger.account_books (account, book) VALUES ($1, $2) ON CONFLICT (account) DO NOTHING",
 			account, string(books[account])); err != nil {
 			return fmt.Errorf("ledger: bind account book: %w", err)
 		}
 		var bound string
-		if err := tx.QueryRow(ctx, "SELECT book FROM account_books WHERE account = $1", account).Scan(&bound); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT book FROM ledger.account_books WHERE account = $1", account).Scan(&bound); err != nil {
 			return fmt.Errorf("ledger: read account book: %w", err)
 		}
 		if Book(bound) != books[account] {
@@ -39,7 +39,7 @@ func bindBooks(ctx context.Context, tx pg.Tx, entries []Entry) error {
 func matchStored(ctx context.Context, tx pg.Tx, j Journal) error {
 	var stored []byte
 	err := tx.QueryRow(ctx, "SELECT COALESCE(json_agg(json_build_array(e.account, e.asset, e.book, e.amount::text) ORDER BY e.id), '[]'::json) "+
-		"FROM entries e JOIN journals j ON j.id = e.journal_id WHERE j.idem_key = $1", j.Key).Scan(&stored)
+		"FROM ledger.entries e JOIN ledger.journals j ON j.id = e.journal_id WHERE j.idem_key = $1", j.Key).Scan(&stored)
 	if err != nil {
 		return fmt.Errorf("ledger: read stored journal: %w", err)
 	}
