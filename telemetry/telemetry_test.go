@@ -96,3 +96,22 @@ func TestHTTP_WithRequest_RecordsServerSpanAndDuration(t *testing.T) {
 		t.Fatalf("spans = %v, want [HTTP GET]", names)
 	}
 }
+
+func TestHTTP_WithUnknownMethod_RecordsOtherMethodAndNoRawPath(t *testing.T) {
+	rec := telemetrytest.New()
+	metrics := telemetry.NewMetrics()
+	handler := telemetry.HTTP(rec.Logger(), metrics)(http.NewServeMux())
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("FOO123", "/secret/raw-path-42", nil))
+
+	scrape := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := scrape.Body.String()
+	want := `http_server_request_duration_seconds_count{http_request_method="_OTHER",http_response_status_code="404",http_route="unmatched"} 1`
+	if !strings.Contains(body, want) || strings.Contains(body, "FOO123") || strings.Contains(body, "raw-path-42") {
+		t.Fatalf("metrics want %s and no raw method or path:\n%s", want, body)
+	}
+	if names, attrs := rec.SpanNames(), strings.Join(rec.SpanAttributes(), ","); len(names) != 1 || names[0] != "HTTP _OTHER" || strings.Contains(attrs, "FOO123") {
+		t.Fatalf("spans = %v attrs = %s, want [HTTP _OTHER] without FOO123", names, attrs)
+	}
+}

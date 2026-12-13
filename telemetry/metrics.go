@@ -11,7 +11,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-const unmatchedRoute = "unmatched"
+const (
+	unmatchedRoute = "unmatched"
+	otherMethod    = "_OTHER"
+)
 
 // Metrics is a Prometheus registry owned by one service, with the HTTP server duration histogram.
 type Metrics struct {
@@ -42,7 +45,8 @@ func HTTP(logger *slog.Logger, metrics *Metrics) func(http.Handler) http.Handler
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			started := clk.Now()
-			ctx, end := Start(r.Context(), logger, "HTTP "+r.Method, map[string]string{"http.request.method": r.Method})
+			method := normalizeMethod(r.Method)
+			ctx, end := Start(r.Context(), logger, "HTTP "+method, map[string]string{"http.request.method": method})
 			status := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 			routed := r.WithContext(ctx)
 			next.ServeHTTP(status, routed)
@@ -51,8 +55,18 @@ func HTTP(logger *slog.Logger, metrics *Metrics) func(http.Handler) http.Handler
 			if route == "" {
 				route = unmatchedRoute
 			}
-			metrics.duration.WithLabelValues(r.Method, route, strconv.Itoa(status.status)).Observe(clk.Now().Sub(started).Seconds())
+			metrics.duration.WithLabelValues(method, route, strconv.Itoa(status.status)).Observe(clk.Now().Sub(started).Seconds())
 		})
+	}
+}
+
+func normalizeMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return method
+	default:
+		return otherMethod
 	}
 }
 
