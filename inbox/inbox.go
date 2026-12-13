@@ -59,7 +59,7 @@ func Migrations() fs.FS {
 	return sub
 }
 
-// Handler verifies the HMAC over "timestamp.body" inside the window, then runs process once per (provider, event id).
+// Handler verifies the HMAC over "timestamp.body" inside the window, then runs process once per (provider, signed body hash).
 func Handler(s *Store, c Config, process func(context.Context, Event) error) http.Handler {
 	if c.Clock == nil {
 		c.Clock = clock.System{}
@@ -112,7 +112,8 @@ func (c Config) verify(h http.Header, body []byte) bool {
 
 func (s *Store) receive(ctx context.Context, e Event, process func(context.Context, Event) error) error {
 	return s.pool.InTx(ctx, func(tx pg.Tx) error {
-		tag, err := tx.Exec(ctx, "INSERT INTO inbox_events (provider, event_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", e.Provider, e.ID)
+		tag, err := tx.Exec(ctx, "INSERT INTO inbox_events (provider, body_hash, event_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+			e.Provider, bodyHash(e.Body), e.ID)
 		if err != nil {
 			return fmt.Errorf("inbox: record event: %w", err)
 		}
@@ -121,4 +122,9 @@ func (s *Store) receive(ctx context.Context, e Event, process func(context.Conte
 		}
 		return process(ctx, e)
 	})
+}
+
+func bodyHash(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }
