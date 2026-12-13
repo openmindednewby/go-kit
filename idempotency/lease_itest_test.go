@@ -103,7 +103,7 @@ func TestPrune_WithCompletedKeyOlderThanCutoff_DeletesOnlyIt(t *testing.T) {
 	h := idempotency.Middleware(store, aliceOptions(30*time.Second))(counting(&effects))
 	h.ServeHTTP(httptest.NewRecorder(), topUp("key-old"))
 	h.ServeHTTP(httptest.NewRecorder(), topUp("key-new"))
-	plantClaim(t, db, "key-running", "2 hours")
+	plantClaim(t, db, "key-running", "10 minutes")
 	if _, err := db.Pool().Exec(context.Background(), "UPDATE idempotency_keys SET completed_at = now() - interval '2 hours' WHERE idem_key = 'key-old'"); err != nil {
 		t.Fatalf("age key-old: %v", err)
 	}
@@ -120,5 +120,20 @@ func TestPrune_WithCompletedKeyOlderThanCutoff_DeletesOnlyIt(t *testing.T) {
 	rows.Close()
 	if err != nil || deleted != 1 || strings.Join(left, ",") != "key-new,key-running" {
 		t.Fatalf("Prune = %d, %v, left %v; want 1 deleted and key-new,key-running kept", deleted, err, left)
+	}
+}
+
+func TestPrune_WithClaimNeverCompletedOlderThanCutoff_DeletesIt(t *testing.T) {
+	db := pgtest.New(t, idempotency.Migrations())
+	store := idempotency.NewStore(db.Pool())
+	plantClaim(t, db, "key-abandoned", "2 hours")
+	plantClaim(t, db, "key-recent", "10 minutes")
+
+	deleted, err := store.Prune(context.Background(), time.Hour)
+
+	var left string
+	_ = db.Pool().QueryRow(context.Background(), "SELECT string_agg(idem_key, ',' ORDER BY idem_key) FROM idempotency_keys").Scan(&left)
+	if err != nil || deleted != 1 || left != "key-recent" {
+		t.Fatalf("Prune = %d, %v, left %q; want the claim abandoned 2 hours ago deleted and key-recent kept", deleted, err, left)
 	}
 }

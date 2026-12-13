@@ -1,0 +1,9 @@
+--- a/seqlog/seqlog.go
++++ b/seqlog/seqlog.go
+@@ -20,6 +20,8 @@ const (
+ 	pageSize      = 512
+ 	msgIDUnique   = "seqlog_entries_stream_msg_id_key"
+ 	uniqueViolate = "23505"
+ )
++
++const FinoraMarketStream = "finora:market"
