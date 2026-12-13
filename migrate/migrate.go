@@ -37,7 +37,7 @@ func Up(ctx context.Context, migratorDSN string, migrations fs.FS) error {
 	if err != nil {
 		return fmt.Errorf("migrate: lock: %w", err)
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations, goose.WithSessionLocker(locker))
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations, goose.WithSessionLocker(locker), goose.WithAllowOutofOrder(true))
 	if err != nil {
 		return fmt.Errorf("migrate: provider: %w", err)
 	}
