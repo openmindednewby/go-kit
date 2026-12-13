@@ -16,8 +16,11 @@ var errRollback = errors.New("rollback probe")
 func liveDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
-	if testing.Short() || dsn == "" {
+	if testing.Short() {
 		t.Skipf("pg: live Postgres test needs %s and no -short", dsnEnv)
+	}
+	if dsn == "" {
+		t.Fatalf("pg: %s is empty; the gate starts a Postgres container and sets it", dsnEnv)
 	}
 	return dsn
 }
