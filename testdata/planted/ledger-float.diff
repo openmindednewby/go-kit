@@ -1,0 +1,10 @@
+--- a/ledger/ledger.go
++++ b/ledger/ledger.go
+@@ -25,6 +25,7 @@ var (
+ type Entry struct {
+ 	Account string
+ 	Asset   string
+ 	Book    Book
+ 	Amount  *big.Int
++	Rate    float64
+ }

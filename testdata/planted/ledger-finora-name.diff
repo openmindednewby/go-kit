@@ -1,0 +1,9 @@
+--- a/ledger/ledger.go
++++ b/ledger/ledger.go
+@@ -12,6 +12,8 @@ type Book string
+ const (
+ 	BookDemo Book = "demo"
+ 	BookReal Book = "real"
+ )
++
++const FinoraCustomerWallet = "finora:customer:wallet"
