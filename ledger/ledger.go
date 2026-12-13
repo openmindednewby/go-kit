@@ -27,6 +27,8 @@ var (
 	ErrAlreadyReversed   = errors.New("ledger: journal already reversed")
 	ErrUnknownHold       = errors.New("ledger: unknown hold")
 	ErrDuplicateHold     = errors.New("ledger: hold id already used")
+	ErrHoldReleased       = errors.New("ledger: hold already released")
+	ErrCaptureExceedsHold = errors.New("ledger: capture exceeds the amount still held")
 )
 
 //go:embed migrations/*.sql
