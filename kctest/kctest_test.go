@@ -40,3 +40,16 @@ func TestStart_WithRealmExport_IssuesTokensTheVerifierAccepts(t *testing.T) {
 		t.Fatal("token without the OTP code was issued, want refused")
 	}
 }
+
+func TestToken_WithSameOTPLoginTwiceInOnePeriod_IssuesBothTokens(t *testing.T) {
+	t.Parallel()
+	realm := kctest.Start(t, "testdata/realm.json")
+	login := kctest.Login{ClientID: "kit-web", Username: "kit-user", Password: "kit-pass", TOTPSecret: "kit-otp-secret"}
+
+	_, firstErr := realm.TryToken(context.Background(), login)
+	_, secondErr := realm.TryToken(context.Background(), login)
+
+	if firstErr != nil || secondErr != nil {
+		t.Fatalf("TryToken twice = (%v, %v), want both tokens issued", firstErr, secondErr)
+	}
+}

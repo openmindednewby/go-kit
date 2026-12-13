@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,6 +49,8 @@ type Realm struct {
 	name   string
 	issuer string
 	client *http.Client
+	mu     sync.Mutex
+	used   map[string]map[int64]bool
 }
 
 // Start runs Keycloak in Docker with the realm export imported and waits until the realm answers.
@@ -74,7 +77,7 @@ func Start(t testing.TB, realmExportPath string) *Realm {
 	docker(ctx, t, realmTar(t, export), "cp", "-", container+":"+dataDir)
 	docker(ctx, t, nil, "start", container)
 	port := docker(ctx, t, nil, "port", container, "8080/tcp")
-	r := &Realm{base: "http://127.0.0.1:" + port[strings.LastIndex(port, ":")+1:], name: head.Realm, client: &http.Client{Timeout: 5 * time.Second}}
+	r := &Realm{base: "http://127.0.0.1:" + port[strings.LastIndex(port, ":")+1:], name: head.Realm, client: &http.Client{Timeout: 5 * time.Second}, used: map[string]map[int64]bool{}}
 	r.issuer = r.waitForIssuer(ctx, t, container)
 	return r
 }
@@ -102,7 +105,11 @@ func (r *Realm) TryToken(ctx context.Context, login Login) (string, error) {
 		form.Set("client_secret", login.ClientSecret)
 	}
 	if login.TOTPSecret != "" {
-		form.Set("totp", TOTP(login.TOTPSecret, clock.System{}.Now()))
+		code, err := r.unusedCode(ctx, login.TOTPSecret)
+		if err != nil {
+			return "", err
+		}
+		form.Set("totp", code)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.realmURL()+"/protocol/openid-connect/token", strings.NewReader(form.Encode()))
 	if err != nil {
@@ -140,6 +147,34 @@ func TOTP(secret string, at time.Time) string {
 	offset := sum[len(sum)-1] & 0x0f
 	code := binary.BigEndian.Uint32(sum[offset:offset+4]) & 0x7fffffff
 	return fmt.Sprintf("%06d", code%totpModulo)
+}
+
+func (r *Realm) unusedCode(ctx context.Context, secret string) (string, error) {
+	for {
+		now := clock.System{}.Now()
+		if code, ok := r.claimStep(secret, now.Unix()/totpPeriod); ok {
+			return code, nil
+		}
+		wait := time.Duration(totpPeriod-now.Unix()%totpPeriod) * time.Second
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (r *Realm) claimStep(secret string, current int64) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.used[secret] == nil {
+		r.used[secret] = map[int64]bool{}
+	}
+	if r.used[secret][current] {
+		return "", false
+	}
+	r.used[secret][current] = true
+	return TOTP(secret, time.Unix(current*totpPeriod, 0)), true
 }
 
 func (r *Realm) realmURL() string { return r.base + "/realms/" + r.name }
