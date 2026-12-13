@@ -19,33 +19,44 @@ import (
 const window = 5 * time.Minute
 
 type rig struct {
-	db      *pgtest.DB
-	clock   *clock.Fake
-	handler http.Handler
-	mu      sync.Mutex
-	events  []inbox.Event
+	db          *pgtest.DB
+	store       *inbox.Store
+	clock       *clock.Fake
+	bodyEventID func([]byte) string
+	handler     http.Handler
+	mu          sync.Mutex
+	events      []inbox.Event
 }
 
 func newRig(t *testing.T, bodyEventID func([]byte) string) *rig {
 	t.Helper()
-	r := &rig{db: pgtest.New(t, inbox.Migrations()), clock: &clock.Fake{At: now}}
-	cfg := inbox.Config{Provider: "kyc", Secret: secret, Clock: r.clock, Window: window, BodyEventID: bodyEventID}
-	r.handler = inbox.Handler(inbox.NewStore(r.db.Pool()), cfg, func(_ context.Context, e inbox.Event) error {
+	db := pgtest.New(t, inbox.Migrations())
+	r := &rig{db: db, store: inbox.NewStore(db.Pool()), clock: &clock.Fake{At: now}, bodyEventID: bodyEventID}
+	r.handler = r.handlerAt(r.clock)
+	return r
+}
+
+func (r *rig) handlerAt(replicaClock *clock.Fake) http.Handler {
+	cfg := inbox.Config{Provider: "kyc", Secret: secret, Clock: replicaClock, Window: window, BodyEventID: r.bodyEventID}
+	return inbox.Handler(r.store, cfg, func(_ context.Context, e inbox.Event) error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.events = append(r.events, e)
 		return nil
 	})
-	return r
 }
 
 func (r *rig) send(headerID string, signedAt time.Time, payload string) int {
+	return r.sendTo(r.handler, headerID, signedAt, payload)
+}
+
+func (r *rig) sendTo(h http.Handler, headerID string, signedAt time.Time, payload string) int {
 	req := httptest.NewRequest(http.MethodPost, "/webhooks/kyc", strings.NewReader(payload))
 	req.Header.Set(inbox.HeaderEventID, headerID)
 	req.Header.Set(inbox.HeaderTimestamp, strconv.FormatInt(signedAt.Unix(), 10))
 	req.Header.Set(inbox.HeaderSignature, sign(signedAt, payload))
 	rec := httptest.NewRecorder()
-	r.handler.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	return rec.Code
 }
 
@@ -114,18 +125,55 @@ func TestDeliver_WithReplayAtEdgeOfWindow_ProcessesOnce(t *testing.T) {
 	}
 }
 
-func TestDeliver_WithRowSignedBeforeWindowPlusMargin_PrunesIt(t *testing.T) {
+func TestDeliver_WithReplicaClockAhead_ProcessesReplayOnce(t *testing.T) {
 	r := newRig(t, nil)
+	aheadAt := now.Add(2 * window)
+	ahead := r.handlerAt(&clock.Fake{At: aheadAt})
 	if code := r.send("evt-1", now, body); code != http.StatusOK {
 		t.Fatalf("first delivery code %d; want 200", code)
 	}
-	later := now.Add(window + time.Hour)
-	r.clock.Set(later)
+	if code := r.sendTo(ahead, "evt-2", aheadAt, `{"type":"applicant.created"}`); code != http.StatusOK {
+		t.Fatalf("ahead replica delivery code %d; want 200", code)
+	}
 
-	code := r.send("evt-2", later, `{"type":"applicant.created"}`)
+	code := r.send("evt-1", now, body)
 
-	rows := r.db.Count(t, "SELECT count(*) FROM inbox_events WHERE signed_at < $1", later)
-	if code != http.StatusOK || rows != 0 {
-		t.Fatalf("code %d, old rows %d; want 200 and 0", code, rows)
+	if code != http.StatusOK || len(r.processed()) != 2 {
+		t.Fatalf("code %d, processed %d; want 200 and 2", code, len(r.processed()))
+	}
+}
+
+func TestPrune_WithKeySignedBeforeRetention_RejectsItsReplay(t *testing.T) {
+	signedAt := time.Now().Add(-4 * window).Truncate(time.Second)
+	r := newRig(t, nil)
+	r.clock.Set(signedAt)
+	if code := r.send("evt-1", signedAt, body); code != http.StatusOK {
+		t.Fatalf("first delivery code %d; want 200", code)
+	}
+	if _, err := r.store.Prune(context.Background(), "kyc", window); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+
+	code := r.send("evt-1", signedAt, body)
+
+	rows := r.db.Count(t, "SELECT count(*) FROM inbox_events")
+	if code != http.StatusUnauthorized || len(r.processed()) != 1 || rows != 0 {
+		t.Fatalf("code %d, processed %d, rows %d; want 401, 1 and 0", code, len(r.processed()), rows)
+	}
+}
+
+func TestPrune_WithKeyInsideTwiceWindowMargin_KeepsIt(t *testing.T) {
+	signedAt := time.Now().Add(-2 * window).Truncate(time.Second)
+	r := newRig(t, nil)
+	r.clock.Set(signedAt)
+	if code := r.send("evt-1", signedAt, body); code != http.StatusOK {
+		t.Fatalf("first delivery code %d; want 200", code)
+	}
+
+	deleted, err := r.store.Prune(context.Background(), "kyc", window)
+
+	rows := r.db.Count(t, "SELECT count(*) FROM inbox_events")
+	if err != nil || deleted != 0 || rows != 1 {
+		t.Fatalf("err %v, deleted %d, rows %d; want nil, 0 and 1", err, deleted, rows)
 	}
 }

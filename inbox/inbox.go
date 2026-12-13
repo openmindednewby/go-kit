@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -20,13 +21,14 @@ import (
 )
 
 const (
-	HeaderEventID   = "X-Event-Id"
-	HeaderTimestamp = "X-Signature-Timestamp"
-	HeaderSignature = "X-Signature"
-	defaultWindow   = 5 * time.Minute
-	pruneMargin     = time.Minute
-	maxBodyLen      = 1 << 20
-	maxLoggedIDLen  = 128
+	HeaderEventID    = "X-Event-Id"
+	HeaderTimestamp  = "X-Signature-Timestamp"
+	HeaderSignature  = "X-Signature"
+	defaultWindow    = 5 * time.Minute
+	retentionWindows = 3
+	lockClass        = int32(0x1b0c)
+	maxBodyLen       = 1 << 20
+	maxLoggedIDLen   = 128
 )
 
 //go:embed migrations/*.sql
@@ -47,6 +49,8 @@ type Event struct {
 	ID       string
 	Body     []byte
 }
+
+var errPrunedKey = errors.New("inbox: key signed before the prune watermark")
 
 type signedMessage struct {
 	key string
@@ -100,8 +104,12 @@ func Handler(s *Store, c Config, process func(context.Context, Event) error) htt
 		d := delivery{event: Event{Provider: c.Provider, ID: c.eventID(body), Body: body}, signed: signed}
 		c.Logger.InfoContext(r.Context(), "inbox: event received", "provider", c.Provider, "event_id", d.event.ID,
 			"unsigned_header_event_id", truncate(r.Header.Get(HeaderEventID)))
-		s.prune(r.Context(), c, c.Clock.Now().Add(-c.Window-pruneMargin))
-		if err := s.receive(r.Context(), d, process); err != nil {
+		err = s.receive(r.Context(), d, process)
+		if errors.Is(err, errPrunedKey) {
+			problem.Write(w, problem.Details{Status: http.StatusUnauthorized, Title: "Bad signature", Detail: "signature or timestamp is invalid"})
+			return
+		}
+		if err != nil {
 			problem.Write(w, problem.Details{Status: http.StatusInternalServerError, Title: "Event not processed"})
 			return
 		}
@@ -140,14 +148,42 @@ func (c Config) eventID(body []byte) string {
 	return c.BodyEventID(body)
 }
 
-func (s *Store) prune(ctx context.Context, c Config, before time.Time) {
-	if _, err := s.pool.Exec(ctx, "DELETE FROM inbox_events WHERE provider = $1 AND signed_at < $2", c.Provider, before); err != nil {
-		c.Logger.WarnContext(ctx, "inbox: prune failed", "provider", c.Provider, "error", err)
-	}
+// Prune moves the provider's watermark to database now() minus 3x window and deletes keys signed before it; such keys never verify again.
+func (s *Store) Prune(ctx context.Context, provider string, window time.Duration) (int64, error) {
+	var deleted int64
+	err := s.pool.InTx(ctx, func(tx pg.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", lockClass, provider); err != nil {
+			return fmt.Errorf("inbox: lock provider: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO inbox_watermarks (provider, pruned_before) VALUES ($1, now() - make_interval(secs => $2))
+			ON CONFLICT (provider) DO UPDATE SET pruned_before = GREATEST(inbox_watermarks.pruned_before, EXCLUDED.pruned_before)`,
+			provider, (retentionWindows * window).Seconds()); err != nil {
+			return fmt.Errorf("inbox: move watermark: %w", err)
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM inbox_events e USING inbox_watermarks w
+			WHERE e.provider = $1 AND w.provider = $1 AND e.signed_at < w.pruned_before`, provider)
+		if err != nil {
+			return fmt.Errorf("inbox: prune: %w", err)
+		}
+		deleted = tag.RowsAffected()
+		return nil
+	})
+	return deleted, err
 }
 
 func (s *Store) receive(ctx context.Context, d delivery, process func(context.Context, Event) error) error {
 	return s.pool.InTx(ctx, func(tx pg.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1, hashtext($2))", lockClass, d.event.Provider); err != nil {
+			return fmt.Errorf("inbox: lock provider: %w", err)
+		}
+		var pruned bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM inbox_watermarks WHERE provider = $1 AND $2 < pruned_before)",
+			d.event.Provider, d.signed.at).Scan(&pruned); err != nil {
+			return fmt.Errorf("inbox: read watermark: %w", err)
+		}
+		if pruned {
+			return errPrunedKey
+		}
 		tag, err := tx.Exec(ctx, "INSERT INTO inbox_events (provider, message_hash, event_id, signed_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
 			d.event.Provider, d.signed.key, d.event.ID, d.signed.at)
 		if err != nil {
