@@ -42,6 +42,8 @@ type Login struct {
 	Username     string
 	Password     string
 	TOTPSecret   string
+	RedirectURI  string
+	ACR          string
 }
 
 type Realm struct {
@@ -101,15 +103,19 @@ func (r *Realm) Token(t testing.TB, login Login) string {
 // TryToken runs the password grant (with a TOTP code when the login has a secret) and returns the access token.
 func (r *Realm) TryToken(ctx context.Context, login Login) (string, error) {
 	form := url.Values{"grant_type": {"password"}, "client_id": {login.ClientID}, "username": {login.Username}, "password": {login.Password}, "scope": {"openid"}}
-	if login.ClientSecret != "" {
-		form.Set("client_secret", login.ClientSecret)
-	}
 	if login.TOTPSecret != "" {
 		code, err := r.unusedCode(ctx, login.TOTPSecret)
 		if err != nil {
 			return "", err
 		}
 		form.Set("totp", code)
+	}
+	return r.requestToken(ctx, form, login.ClientSecret)
+}
+
+func (r *Realm) requestToken(ctx context.Context, form url.Values, clientSecret string) (string, error) {
+	if clientSecret != "" {
+		form.Set("client_secret", clientSecret)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.realmURL()+"/protocol/openid-connect/token", strings.NewReader(form.Encode()))
 	if err != nil {

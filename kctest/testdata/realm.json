@@ -7,7 +7,8 @@
       "clientId": "kit-web",
       "publicClient": true,
       "directAccessGrantsEnabled": true,
-      "standardFlowEnabled": false,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://127.0.0.1/kctest/callback"],
       "protocolMappers": [
         {
           "name": "aud-kit-api",
