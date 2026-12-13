@@ -34,7 +34,10 @@ func (s *Store) Post(ctx context.Context, j Journal) error {
 			return fmt.Errorf("ledger: insert journal: %w", err)
 		}
 		if id == 0 {
-			return nil
+			return matchStored(ctx, tx, j)
+		}
+		if err := bindBooks(ctx, tx, j.Entries); err != nil {
+			return err
 		}
 		if err := s.checkDebits(ctx, tx, j); err != nil {
 			return err
@@ -58,6 +61,9 @@ func (s *Store) Hold(ctx context.Context, holdID, account, asset string, book Bo
 		return ErrInvalidAmount
 	}
 	return s.pool.InTx(ctx, func(tx pg.Tx) error {
+		if err := bindBooks(ctx, tx, []Entry{{Account: account, Book: book}}); err != nil {
+			return err
+		}
 		at := position{account: account, asset: asset}
 		if err := lockPositions(ctx, tx, []position{at}); err != nil {
 			return err

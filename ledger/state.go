@@ -24,6 +24,7 @@ type State struct {
 	totals   map[position]*big.Int
 	held     map[position]*big.Int
 	holds    map[string]hold
+	used     map[string]bool
 	books    map[string]Book
 }
 
@@ -35,6 +36,7 @@ func NewState(cfg Config) *State {
 		totals:   map[position]*big.Int{},
 		held:     map[position]*big.Int{},
 		holds:    map[string]hold{},
+		used:     map[string]bool{},
 		books:    map[string]Book{},
 	}
 }
@@ -60,7 +62,7 @@ func (s *State) Post(j Journal) error {
 	return nil
 }
 
-// Hold reserves amount of the account's available balance under holdID.
+// Hold reserves amount of the account's available balance under holdID; a hold id is never reused.
 func (s *State) Hold(holdID, account, asset string, book Book, amount *big.Int) error {
 	if err := s.cfg.Allow(book); err != nil {
 		return err
@@ -68,7 +70,7 @@ func (s *State) Hold(holdID, account, asset string, book Book, amount *big.Int) 
 	if amount == nil || amount.Sign() <= 0 {
 		return ErrInvalidAmount
 	}
-	if _, ok := s.holds[holdID]; ok {
+	if s.used[holdID] {
 		return ErrDuplicateHold
 	}
 	if b, ok := s.books[account]; ok && b != book {
@@ -78,6 +80,7 @@ func (s *State) Hold(holdID, account, asset string, book Book, amount *big.Int) 
 	if s.available(at).Cmp(amount) < 0 {
 		return ErrInsufficientFunds
 	}
+	s.used[holdID] = true
 	s.holds[holdID] = hold{at: at, book: book, amount: new(big.Int).Set(amount)}
 	s.held[at] = new(big.Int).Add(zeroIfNil(s.held[at]), amount)
 	return nil
@@ -105,6 +108,9 @@ func (s *State) Capture(holdID, to string) error {
 		Entry{Account: to, Asset: h.at.asset, Book: h.book, Amount: new(big.Int).Set(h.amount)})
 	if err != nil {
 		return err
+	}
+	if _, posted := s.byKey[j.Key]; posted {
+		return ErrKeyConflict
 	}
 	if err := s.Release(holdID); err != nil {
 		return err
