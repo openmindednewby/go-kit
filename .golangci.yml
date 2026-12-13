@@ -1,0 +1,63 @@
+version: "2"
+run:
+  tests: true
+linters:
+  default: standard
+  enable:
+    - depguard
+    - forbidigo
+    - funlen
+    - gosec
+  settings:
+    funlen:
+      lines: 50
+      statements: -1
+      ignore-comments: true
+    gosec:
+      includes: [G101, G104, G108, G110, G112, G114, G201, G202, G301, G302, G304, G401, G402, G501]
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^panic$
+          msg: "nopanic: return an error; panic only in main or tests (GO-1)"
+        - pattern: ^time\.Now$
+          msg: "notimenow: read the time from go-kit/clock (GO-1)"
+        - pattern: ^goose\.
+          msg: "migrateban: migrations run only through go-kit/migrate in the migrate job (AC-19)"
+    depguard:
+      rules:
+        layerimports:
+          files: ["**/domain/**", "!$test"]
+          deny:
+            - pkg: net/http
+              desc: "layerimports: domain stays free of transport"
+            - pkg: database/sql
+              desc: "layerimports: domain stays free of the database"
+            - pkg: github.com/jackc/pgx
+              desc: "layerimports: domain stays free of the database driver"
+        wrapperimports:
+          files: ["$all", "!$test", "!**/infra/**", "!**/pg/**", "!**/pgtest/**", "!**/migrate/**"]
+          deny:
+            - pkg: github.com/jackc/pgx
+              desc: "wrapperimports: class B pgx only in infra or go-kit/pg (DEP-GOV-1 rule 2)"
+            - pkg: github.com/pressly/goose
+              desc: "wrapperimports: class B goose only in go-kit/migrate (DEP-GOV-1 rule 2)"
+        nomapreflect:
+          files: ["$all"]
+          deny:
+            - pkg: github.com/jinzhu/copier
+              desc: "nomapreflect: write the mapping by hand or with goverter"
+            - pkg: github.com/mitchellh/mapstructure
+              desc: "nomapreflect: write the mapping by hand or with goverter"
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [funlen, gosec]
+      - path: _test\.go
+        text: "nopanic|notimenow"
+      - path: (^|/)cmd/
+        text: nopanic
+      - path: (^|/)clock/
+        text: notimenow
+      - path: (^|/)migrate/
+        text: migrateban
