@@ -1,0 +1,69 @@
+package telemetry
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/openmindednewby/go-kit/clock"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+const unmatchedRoute = "unmatched"
+
+// Metrics is a Prometheus registry owned by one service, with the HTTP server duration histogram.
+type Metrics struct {
+	registry *prometheus.Registry
+	duration *prometheus.HistogramVec
+}
+
+// NewMetrics returns a registry with Go, process and http_server_request_duration_seconds metrics.
+func NewMetrics() *Metrics {
+	registry := prometheus.NewRegistry()
+	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "http_server_request_duration_seconds",
+		Help:    "Duration of HTTP server requests.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"http_request_method", "http_route", "http_response_status_code"})
+	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), duration)
+	return &Metrics{registry: registry, duration: duration}
+}
+
+// Handler serves the registry in the Prometheus text format.
+func (m *Metrics) Handler() http.Handler {
+	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{Registry: m.registry})
+}
+
+// HTTP wraps a handler with one server span and one duration observation per request.
+func HTTP(logger *slog.Logger, metrics *Metrics) func(http.Handler) http.Handler {
+	clk := clock.System{}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			started := clk.Now()
+			ctx, end := Start(r.Context(), logger, "HTTP "+r.Method, map[string]string{"http.request.method": r.Method})
+			status := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+			routed := r.WithContext(ctx)
+			next.ServeHTTP(status, routed)
+			end()
+			route := routed.Pattern
+			if route == "" {
+				route = unmatchedRoute
+			}
+			metrics.duration.WithLabelValues(r.Method, route, strconv.Itoa(status.status)).Observe(clk.Now().Sub(started).Seconds())
+		})
+	}
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
