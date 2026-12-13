@@ -11,12 +11,16 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
 	jwksTimeout     = 5 * time.Second
 	jwksRefetchWait = 30 * time.Second
+	jwksBackoffMin  = time.Second
 	jwksMaxBytes    = 1 << 20
+	jwksFlight      = "jwks"
 )
 
 type jwk struct {
@@ -31,10 +35,12 @@ type jwkSet struct {
 }
 
 type keyStore struct {
-	mu        sync.Mutex
 	cfg       Config
+	flight    singleflight.Group
+	mu        sync.RWMutex
 	keys      map[string]*rsa.PublicKey
-	fetchedAt time.Time
+	nextFetch time.Time
+	failures  int
 }
 
 func newKeyStore(cfg Config) (*keyStore, error) {
@@ -52,50 +58,94 @@ func newKeyStore(cfg Config) (*keyStore, error) {
 	if s.cfg.HTTPClient == nil {
 		s.cfg.HTTPClient = &http.Client{Timeout: jwksTimeout}
 	}
+	if s.cfg.JWKSURL != "" {
+		s.refreshAsync(context.Background())
+	}
 	return s, nil
 }
 
 func (s *keyStore) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if k, ok := s.keys[kid]; ok {
+	k, due := s.cached(kid)
+	if k != nil {
 		return k, nil
 	}
-	if s.cfg.JWKSURL != "" && s.cfg.Clock.Now().Sub(s.fetchedAt) >= jwksRefetchWait {
-		if err := s.fetch(ctx); err != nil {
-			return nil, err
+	if !due {
+		return nil, fmt.Errorf("%w: unknown kid %q", ErrInvalidToken, kid)
+	}
+	select {
+	case res := <-s.refreshAsync(ctx):
+		if res.Err != nil {
+			return nil, res.Err
 		}
-		if k, ok := s.keys[kid]; ok {
-			return k, nil
-		}
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: jwks wait: %w", ErrInvalidToken, ctx.Err())
+	}
+	if k, _ = s.cached(kid); k != nil {
+		return k, nil
 	}
 	return nil, fmt.Errorf("%w: unknown kid %q", ErrInvalidToken, kid)
 }
 
-func (s *keyStore) fetch(ctx context.Context) error {
-	s.fetchedAt = s.cfg.Clock.Now()
+func (s *keyStore) cached(kid string) (*rsa.PublicKey, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if k, ok := s.keys[kid]; ok {
+		return k, false
+	}
+	return nil, s.cfg.JWKSURL != "" && !s.cfg.Clock.Now().Before(s.nextFetch)
+}
+
+func (s *keyStore) refreshAsync(ctx context.Context) <-chan singleflight.Result {
+	detached := context.WithoutCancel(ctx)
+	return s.flight.DoChan(jwksFlight, func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(detached, jwksTimeout)
+		defer cancel()
+		keys, err := s.download(fetchCtx)
+		s.store(keys, err)
+		return nil, err
+	})
+}
+
+func (s *keyStore) store(keys map[string]*rsa.PublicKey, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.cfg.Clock.Now()
+	if err != nil {
+		s.failures++
+		s.nextFetch = now.Add(backoff(s.failures))
+		return
+	}
+	s.keys = keys
+	s.failures = 0
+	s.nextFetch = now.Add(jwksRefetchWait)
+}
+
+func backoff(failures int) time.Duration {
+	d := jwksBackoffMin
+	for i := 1; i < failures && d < jwksRefetchWait; i++ {
+		d *= 2
+	}
+	return min(d, jwksRefetchWait)
+}
+
+func (s *keyStore) download(ctx context.Context) (map[string]*rsa.PublicKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.JWKSURL, nil)
 	if err != nil {
-		return fmt.Errorf("auth: jwks request: %w", err)
+		return nil, fmt.Errorf("auth: jwks request: %w", err)
 	}
 	resp, err := s.cfg.HTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("auth: jwks fetch: %w", err)
+		return nil, fmt.Errorf("auth: jwks fetch: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("auth: jwks fetch: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("auth: jwks fetch: status %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, jwksMaxBytes))
 	if err != nil {
-		return fmt.Errorf("auth: jwks read: %w", err)
+		return nil, fmt.Errorf("auth: jwks read: %w", err)
 	}
-	keys, err := parseJWKS(body)
-	if err != nil {
-		return err
-	}
-	s.keys = keys
-	return nil
+	return parseJWKS(body)
 }
 
 func parseJWKS(b []byte) (map[string]*rsa.PublicKey, error) {
