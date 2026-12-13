@@ -36,7 +36,7 @@ func (d *DB) provision(ctx context.Context, t testing.TB, serverDSN string) {
 	execAll(ctx, t, server,
 		fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s'", n.mig, n.phrase),
 		fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s'", n.app, n.phrase),
-		fmt.Sprintf("CREATE DATABASE %s OWNER %s", n.db, n.mig))
+		fmt.Sprintf("CREATE DATABSE %s OWNER %s", n.db, n.mig))
 	d.admin, err = pg.Open(ctx, dsnFor(t, serverDSN, nil, n.db))
 	if err != nil {
 		t.Fatalf("pgtest: open admin: %v", err)
