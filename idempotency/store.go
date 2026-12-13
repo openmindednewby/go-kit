@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/openmindednewby/go-kit/pg"
 )
@@ -21,6 +24,11 @@ type storedKey struct {
 	subject Subject
 	route   string
 	key     string
+}
+
+type claimToken struct {
+	storedKey
+	version int64
 }
 
 type response struct {
@@ -54,34 +62,42 @@ func (s *Store) Prune(ctx context.Context, olderThan time.Duration) (int64, erro
 	return tag.RowsAffected(), nil
 }
 
-func (s *Store) claim(ctx context.Context, k storedKey, hash []byte, lease time.Duration) (bool, error) {
-	tag, err := s.pool.Exec(ctx, "INSERT INTO idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash) "+
-		"VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, user_sub, route, idem_key) DO UPDATE SET claimed_at = now() "+
+func (s *Store) claim(ctx context.Context, k storedKey, hash []byte, lease time.Duration) (claimToken, bool, error) {
+	token := claimToken{storedKey: k}
+	err := s.pool.QueryRow(ctx, "INSERT INTO idempotency_keys (tenant_id, user_sub, route, idem_key, request_hash) "+
+		"VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, user_sub, route, idem_key) "+
+		"DO UPDATE SET claimed_at = now(), claim_version = idempotency_keys.claim_version + 1 "+
 		"WHERE idempotency_keys.status_code IS NULL AND idempotency_keys.request_hash = EXCLUDED.request_hash "+
-		"AND idempotency_keys.claimed_at < now() - make_interval(secs => $6)",
-		k.subject.TenantID, k.subject.UserSub, k.route, k.key, hash, lease.Seconds())
-	if err != nil {
-		return false, fmt.Errorf("idempotency: claim key: %w", err)
+		"AND idempotency_keys.claimed_at < now() - make_interval(secs => $6) RETURNING claim_version",
+		k.subject.TenantID, k.subject.UserSub, k.route, k.key, hash, lease.Seconds()).Scan(&token.version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return claimToken{}, false, nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if err != nil {
+		return claimToken{}, false, fmt.Errorf("idempotency: claim key: %w", err)
+	}
+	return token, true, nil
 }
 
-func (s *Store) complete(ctx context.Context, k storedKey, r response) error {
-	_, err := s.pool.Exec(ctx, "UPDATE idempotency_keys SET status_code = $5, content_type = $6, response_body = $7, completed_at = now() "+
-		"WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4",
-		k.subject.TenantID, k.subject.UserSub, k.route, k.key, r.status, r.contentType, r.body)
+func (s *Store) complete(ctx context.Context, t claimToken, r response) error {
+	tag, err := s.pool.Exec(ctx, "UPDATE idempotency_keys SET status_code = $5, content_type = $6, response_body = $7, completed_at = now() "+
+		"WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4 AND claim_version = $8 AND status_code IS NULL",
+		t.subject.TenantID, t.subject.UserSub, t.route, t.key, r.status, r.contentType, r.body, t.version)
 	if err != nil {
 		return fmt.Errorf("idempotency: store response: %w", err)
 	}
+	logIfStale(ctx, tag.RowsAffected(), t, "complete")
 	return nil
 }
 
-func (s *Store) release(ctx context.Context, k storedKey) error {
-	_, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4 AND status_code IS NULL",
-		k.subject.TenantID, k.subject.UserSub, k.route, k.key)
+func (s *Store) release(ctx context.Context, t claimToken) error {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM idempotency_keys WHERE tenant_id = $1 AND user_sub = $2 AND route = $3 AND idem_key = $4 "+
+		"AND claim_version = $5 AND status_code IS NULL",
+		t.subject.TenantID, t.subject.UserSub, t.route, t.key, t.version)
 	if err != nil {
 		return fmt.Errorf("idempotency: release key: %w", err)
 	}
+	logIfStale(ctx, tag.RowsAffected(), t, "release")
 	return nil
 }
 
@@ -98,6 +114,13 @@ func (s *Store) load(ctx context.Context, k storedKey) (stored, error) {
 		out.status, out.done = int(*status), true
 	}
 	return out, nil
+}
+
+func logIfStale(ctx context.Context, affected int64, t claimToken, op string) {
+	if affected == 0 {
+		slog.WarnContext(ctx, "idempotency: stale claim write skipped, the key was reclaimed by a newer request",
+			"op", op, "route", t.route, "claim_version", t.version)
+	}
 }
 
 func (r *recorder) Header() http.Header { return r.header }
