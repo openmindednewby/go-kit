@@ -64,26 +64,7 @@ func PostStep(j Journal) Step {
 // Settle applies every step in one transaction or none; the same key with the same steps changes nothing,
 // with other steps it returns ErrKeyConflict.
 func (s *Store) Settle(ctx context.Context, key string, steps []Step) error {
-	digest, err := s.settlementDigest(key, steps)
-	if err != nil {
-		return err
-	}
-	return s.pool.InTx(ctx, func(tx pg.Tx) error {
-		fresh, err := claimSettlement(ctx, tx, key, digest)
-		if err != nil || !fresh {
-			return err
-		}
-		planned, err := s.planSteps(ctx, tx, steps)
-		if err != nil {
-			return err
-		}
-		for _, p := range planned {
-			if err := s.applyStep(ctx, tx, p); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return s.pool.InTx(ctx, func(tx pg.Tx) error { return s.SettleTx(ctx, tx, key, steps) })
 }
 
 func (s *Store) settlementDigest(key string, steps []Step) (string, error) {
