@@ -20,6 +20,7 @@ var (
 const (
 	RuleTenantPredicate = "tenantpredicate"
 	RuleCrossModule     = "crossmodule"
+	RuleAllTenants      = "alltenants"
 )
 
 type Finding struct {
@@ -31,6 +32,9 @@ type Finding struct {
 func (f Finding) String() string {
 	if f.Rule == RuleCrossModule {
 		return fmt.Sprintf("%s:%d: crossmodule: query names a table in another module's schema", f.File, f.Line)
+	}
+	if f.Rule == RuleAllTenants {
+		return fmt.Sprintf("%s:%d: alltenants: AllTenants marker needs a non-empty constant reason", f.File, f.Line)
 	}
 	return fmt.Sprintf("%s:%d: tenantpredicate: query reads or writes a table without a tenant_id predicate", f.File, f.Line)
 }
@@ -105,6 +109,12 @@ func scanGo(name string, src []byte, rule string, flagged func(string) bool) ([]
 		}
 		if _, isIdent := expr.(*ast.Ident); isIdent {
 			return true
+		}
+		if marked, reasoned := allTenantsMarker(expr, consts); marked && rule == RuleTenantPredicate {
+			if !reasoned {
+				findings = append(findings, Finding{File: name, Line: fset.Position(expr.Pos()).Line, Rule: RuleAllTenants})
+			}
+			return false
 		}
 		value, folded := fold(expr, consts)
 		if !folded {
