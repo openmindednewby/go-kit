@@ -10,7 +10,6 @@ import (
 	"io/fs"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/openmindednewby/go-kit/lease"
 	"github.com/openmindednewby/go-kit/pg"
@@ -68,31 +67,7 @@ func (l *Log) Append(ctx context.Context, fence lease.Lease, stream string, entr
 	if len(entries) == 0 {
 		return nil
 	}
-	seqs, ids, payloads := columns(entries)
-	err := l.pool.InTx(ctx, func(tx pg.Tx) error {
-		if err := lease.Check(ctx, tx, fence); err != nil {
-			return err
-		}
-		var last int64
-		if err := tx.QueryRow(ctx, "SELECT COALESCE(max(seq), 0) FROM seqlog_entries WHERE stream = $1", stream).Scan(&last); err != nil {
-			return fmt.Errorf("seqlog: read last seq of %s: %w", stream, err)
-		}
-		if err := contiguous(last, seqs); err != nil {
-			return fmt.Errorf("%w: stream %s ends at %d", err, stream, last)
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO seqlog_entries (stream, seq, epoch, msg_id, payload) "+
-			"SELECT $1, u.seq, $2, u.msg_id, u.payload FROM unnest($3::bigint[], $4::text[], $5::bytea[]) AS u(seq, msg_id, payload)",
-			stream, fence.Epoch, seqs, ids, payloads)
-		return err
-	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolate && pgErr.ConstraintName == msgIDUnique {
-		return fmt.Errorf("%w: stream %s: %s", ErrDuplicate, stream, pgErr.Detail)
-	}
-	if err != nil && !errors.Is(err, lease.ErrFenced) && !errors.Is(err, ErrGap) {
-		return fmt.Errorf("seqlog: append to %s: %w", stream, err)
-	}
-	return err
+	return appendErr(stream, l.pool.InTx(ctx, func(tx pg.Tx) error { return appendIn(ctx, tx, fence, stream, entries) }))
 }
 
 // SaveSnapshot stores snap.State with its sha256 state_hash under fence; a snapshot already stored at that Seq is kept.
