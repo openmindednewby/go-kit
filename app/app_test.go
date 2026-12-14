@@ -139,3 +139,13 @@ type statusRecorder struct {
 func (s *statusRecorder) Header() http.Header         { return http.Header{} }
 func (s *statusRecorder) Write(b []byte) (int, error) { return len(b), nil }
 func (s *statusRecorder) WriteHeader(code int)        { s.status = code }
+
+func TestRun_WhenCancelled_ReportsNotReadyBeforeCancelReturns(t *testing.T) {
+	r := start(t, 5*time.Second)
+
+	r.cancel()
+
+	if r.ready.Ready() {
+		t.Fatal("Ready() = true right after cancel, want false without waiting for Run")
+	}
+}
