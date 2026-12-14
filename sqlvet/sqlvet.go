@@ -13,7 +13,6 @@ import (
 var (
 	statement   = regexp.MustCompile(`(?is)^\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b`)
 	tableRef    = regexp.MustCompile(`(?i)\b(?:FROM|UPDATE|INTO|JOIN)\s+("?[a-z_][a-z0-9_$]*"?(?:\s*\.\s*"?[a-z_][a-z0-9_$]*"?)?)`)
-	tenantRef   = regexp.MustCompile(`(?i)\btenant_id\b`)
 	lineComment = regexp.MustCompile(`--[^\n]*`)
 )
 
@@ -61,7 +60,7 @@ func CheckGo(name string, src []byte) ([]Finding, error) { return Checker{}.Chec
 
 func (c Checker) Unscoped(query string) bool {
 	q := lineComment.ReplaceAllString(query, "")
-	if !statement.MatchString(q) || tenantRef.MatchString(q) {
+	if !statement.MatchString(q) || tenantScoped(q) {
 		return false
 	}
 	tables := tableRef.FindAllStringSubmatch(q, -1)
