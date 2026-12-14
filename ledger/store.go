@@ -20,13 +20,7 @@ func NewStore(pool *pg.Pool, cfg Config) *Store {
 
 // Post stores a journal once per key; debits on non-source accounts never take available below zero.
 func (s *Store) Post(ctx context.Context, j Journal) error {
-	if len(j.Entries) == 0 {
-		return ErrInvalidJournal
-	}
-	if err := s.cfg.Allow(j.book()); err != nil {
-		return err
-	}
-	return s.pool.InTx(ctx, func(tx pg.Tx) error { return s.postIn(ctx, tx, j) })
+	return s.pool.InTx(ctx, func(tx pg.Tx) error { return s.PostTx(ctx, tx, j) })
 }
 
 // Hold reserves amount of the account's available balance; parallel holds on one balance serialize.

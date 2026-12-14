@@ -15,37 +15,12 @@ type heldPosition struct {
 
 // Release frees what is left of a hold without moving money; releasing a released hold changes nothing.
 func (s *Store) Release(ctx context.Context, holdID string) error {
-	h, err := s.allowedHold(ctx, s.pool, holdID)
-	if err != nil {
-		return err
-	}
-	return s.pool.InTx(ctx, func(tx pg.Tx) error {
-		if err := lockPositions(ctx, tx, []position{h.at}); err != nil {
-			return err
-		}
-		return releaseIn(ctx, tx, holdID)
-	})
+	return s.pool.InTx(ctx, func(tx pg.Tx) error { return s.ReleaseTx(ctx, tx, holdID) })
 }
 
 // Capture posts amount of a hold to another account under key; a replayed key with the same capture changes nothing.
 func (s *Store) Capture(ctx context.Context, key, holdID, to string, amount *big.Int) error {
-	if amount == nil || amount.Sign() <= 0 {
-		return ErrInvalidAmount
-	}
-	h, err := s.allowedHold(ctx, s.pool, holdID)
-	if err != nil {
-		return err
-	}
-	j, err := captureJournal(key, h, to, amount)
-	if err != nil {
-		return err
-	}
-	return s.pool.InTx(ctx, func(tx pg.Tx) error {
-		if err := lockPositions(ctx, tx, []position{h.at}); err != nil {
-			return err
-		}
-		return captureIn(ctx, tx, j, holdID, amount)
-	})
+	return s.pool.InTx(ctx, func(tx pg.Tx) error { return s.CaptureTx(ctx, tx, key, holdID, to, amount) })
 }
 
 func captureJournal(key string, h heldPosition, to string, amount *big.Int) (Journal, error) {
