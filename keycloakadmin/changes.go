@@ -42,7 +42,8 @@ func (c *Client) SetRole(ctx context.Context, scope tenant.Scope, userID, name s
 	return s.changeRoles(ctx, http.MethodPost, userID, add)
 }
 
-// SetEnabled switches the user on or off; a user switched off cannot sign in or refresh, but an access token already issued lives until it expires.
+// SetEnabled switches the user on or off; switching off also ends every session, but an access token already issued lives until it expires.
+// An error may come after the user was switched off, when ending the sessions failed, so repeat the call.
 func (c *Client) SetEnabled(ctx context.Context, scope tenant.Scope, userID string, enabled bool) error {
 	s, stored, err := c.openUser(ctx, scope, userID)
 	if err != nil {
@@ -54,10 +55,14 @@ func (c *Client) SetEnabled(ctx context.Context, scope tenant.Scope, userID stri
 	}
 	full["enabled"] = enabled
 	_, err = s.do(ctx, call{step: "write user", method: http.MethodPut, resource: userResource(userID), body: full, want: http.StatusNoContent}, nil)
-	return err
+	if err != nil || enabled {
+		return err
+	}
+	return s.endSessions(ctx, userID)
 }
 
-// SetPassword replaces the user's password without asking for the current one.
+// SetPassword replaces the user's password without asking for the current one and ends every session of the user.
+// An error may come after the password was replaced, when ending the sessions failed, so repeat the call.
 func (c *Client) SetPassword(ctx context.Context, scope tenant.Scope, userID, password string) error {
 	s, _, err := c.openUser(ctx, scope, userID)
 	if err != nil {
@@ -67,6 +72,8 @@ func (c *Client) SetPassword(ctx context.Context, scope tenant.Scope, userID, pa
 }
 
 // ChangePassword checks current with a password grant, then sets next; a refused current password is ErrWrongPassword.
+// It ends every session of the user, the caller's own included, so the user signs in again with next.
+// An error may come after the password was replaced, when ending the sessions failed; then repeat with next as current.
 func (c *Client) ChangePassword(ctx context.Context, scope tenant.Scope, userID, current, next string) error {
 	s, stored, err := c.openUser(ctx, scope, userID)
 	if err != nil {
@@ -108,9 +115,17 @@ func (c *Client) openUser(ctx context.Context, scope tenant.Scope, userID string
 	return s, stored, nil
 }
 
+func (s session) endSessions(ctx context.Context, userID string) error {
+	_, err := s.do(ctx, call{step: "end sessions", method: http.MethodPost, resource: userResource(userID) + "/logout", want: http.StatusNoContent}, nil)
+	return err
+}
+
 func (s session) resetPassword(ctx context.Context, userID, password string) error {
 	_, err := s.do(ctx, call{step: "reset password", method: http.MethodPut, resource: userResource(userID) + "/reset-password", body: passwordOf(password), want: http.StatusNoContent}, nil)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.endSessions(ctx, userID)
 }
 
 func (s session) managedRoles(ctx context.Context, userID string) ([]role, error) {

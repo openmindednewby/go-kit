@@ -217,6 +217,30 @@ func TestSetRole_WhenAddingFails_LeavesNoOldRoleBehind(t *testing.T) {
 	}
 }
 
+func TestClient_WhenEndingSessionsFails_ReturnsAnErrorExceptOnSwitchOn(t *testing.T) {
+	t.Parallel()
+	realm := newFake(map[string]answer{
+		"TOKEN password": {http.StatusOK, `{"access_token":"user-token"}`}, "PUT " + userPath: {http.StatusNoContent, ""},
+		"PUT " + userPath + "/reset-password": {http.StatusNoContent, ""}, "POST " + userPath + "/logout": {http.StatusInternalServerError, ""},
+	})
+	kc, ctx := clientFor(t, realm), t.Context()
+
+	failed := map[string]error{
+		"switch off": kc.SetEnabled(ctx, scope, "u1", false), "set password": kc.SetPassword(ctx, scope, "u1", "Next-1234-word"),
+		"change password": kc.ChangePassword(ctx, scope, "u1", "Pass-1234-word", "Next-1234-word"),
+	}
+	switchOn := kc.SetEnabled(ctx, scope, "u1", true)
+
+	for name, err := range failed {
+		if err == nil {
+			t.Errorf("%s: err nil; want an error", name)
+		}
+	}
+	if switchOn != nil || len(realm.called("POST "+userPath+"/logout")) != len(failed) {
+		t.Fatalf("switch on err %v, logouts %d; want nil and %d", switchOn, len(realm.called("POST "+userPath+"/logout")), len(failed))
+	}
+}
+
 type pagedRealm struct{ total int }
 
 func (p pagedRealm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
