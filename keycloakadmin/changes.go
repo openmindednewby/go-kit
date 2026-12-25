@@ -1,0 +1,146 @@
+package keycloakadmin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+
+	"github.com/openmindednewby/go-kit/tenant"
+)
+
+type role struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// SetRole makes name the user's only role out of Config.Roles; if adding it fails the user is left without one, so repeat the call.
+func (c *Client) SetRole(ctx context.Context, scope tenant.Scope, userID, name string) error {
+	if !slices.Contains(c.cfg.Roles, name) {
+		return ErrUnknownRole
+	}
+	s, _, err := c.openUser(ctx, scope, userID)
+	if err != nil {
+		return err
+	}
+	held, err := s.managedRoles(ctx, userID)
+	if err != nil {
+		return err
+	}
+	isWanted := func(r role) bool { return r.Name == name }
+	var add []role
+	if !slices.ContainsFunc(held, isWanted) {
+		if add, err = s.assignable(ctx, userID, name); err != nil {
+			return err
+		}
+	}
+	if err := s.changeRoles(ctx, http.MethodDelete, userID, slices.DeleteFunc(held, isWanted)); err != nil {
+		return err
+	}
+	return s.changeRoles(ctx, http.MethodPost, userID, add)
+}
+
+// SetEnabled switches the user on or off; a user switched off cannot sign in or refresh, but an access token already issued lives until it expires.
+func (c *Client) SetEnabled(ctx context.Context, scope tenant.Scope, userID string, enabled bool) error {
+	s, stored, err := c.openUser(ctx, scope, userID)
+	if err != nil {
+		return err
+	}
+	var full map[string]any
+	if err := json.Unmarshal(stored, &full); err != nil {
+		return fmt.Errorf("keycloakadmin: read user: %w", err)
+	}
+	full["enabled"] = enabled
+	_, err = s.do(ctx, call{step: "write user", method: http.MethodPut, resource: userResource(userID), body: full, want: http.StatusNoContent}, nil)
+	return err
+}
+
+// SetPassword replaces the user's password without asking for the current one.
+func (c *Client) SetPassword(ctx context.Context, scope tenant.Scope, userID, password string) error {
+	s, _, err := c.openUser(ctx, scope, userID)
+	if err != nil {
+		return err
+	}
+	return s.resetPassword(ctx, userID, password)
+}
+
+// ChangePassword checks current with a password grant, then sets next; a refused current password is ErrWrongPassword.
+func (c *Client) ChangePassword(ctx context.Context, scope tenant.Scope, userID, current, next string) error {
+	s, stored, err := c.openUser(ctx, scope, userID)
+	if err != nil {
+		return err
+	}
+	var user representation
+	if err := json.Unmarshal(stored, &user); err != nil {
+		return fmt.Errorf("keycloakadmin: read user: %w", err)
+	}
+	if _, err := c.grant(ctx, url.Values{"grant_type": {"password"}, "username": {user.Username}, "password": {current}, "scope": {"openid"}}); err != nil {
+		return err
+	}
+	return s.resetPassword(ctx, userID, next)
+}
+
+func (c *Client) openUser(ctx context.Context, scope tenant.Scope, userID string) (session, json.RawMessage, error) {
+	s, err := c.open(ctx, scope)
+	if err != nil {
+		return session{}, nil, err
+	}
+	if userID == "" || userID == "." || userID == ".." {
+		return session{}, nil, ErrUnknownUser
+	}
+	var stored json.RawMessage
+	_, err = s.do(ctx, call{step: "read user", method: http.MethodGet, resource: userResource(userID), want: http.StatusOK}, &stored)
+	if hasStatus(err, http.StatusNotFound) {
+		return session{}, nil, ErrUnknownUser
+	}
+	if err != nil {
+		return session{}, nil, err
+	}
+	var user representation
+	if err := json.Unmarshal(stored, &user); err != nil {
+		return session{}, nil, fmt.Errorf("keycloakadmin: read user: %w", err)
+	}
+	if user.ID != userID || !user.in(scope) {
+		return session{}, nil, ErrUnknownUser
+	}
+	return s, stored, nil
+}
+
+func (s session) resetPassword(ctx context.Context, userID, password string) error {
+	_, err := s.do(ctx, call{step: "reset password", method: http.MethodPut, resource: userResource(userID) + "/reset-password", body: passwordOf(password), want: http.StatusNoContent}, nil)
+	return err
+}
+
+func (s session) managedRoles(ctx context.Context, userID string) ([]role, error) {
+	var held []role
+	if _, err := s.do(ctx, call{step: "read roles", method: http.MethodGet, resource: rolesResource(userID), want: http.StatusOK}, &held); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(held, func(r role) bool { return !slices.Contains(s.client.cfg.Roles, r.Name) }), nil
+}
+
+func (s session) assignable(ctx context.Context, userID, name string) ([]role, error) {
+	var available []role
+	if _, err := s.do(ctx, call{step: "read available roles", method: http.MethodGet, resource: rolesResource(userID) + "/available", want: http.StatusOK}, &available); err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(available, func(r role) bool { return r.Name == name })
+	if i < 0 {
+		return nil, fmt.Errorf("keycloakadmin: realm %s has no assignable role %s", s.client.cfg.Realm, name)
+	}
+	return available[i : i+1], nil
+}
+
+func (s session) changeRoles(ctx context.Context, method, userID string, roles []role) error {
+	if len(roles) == 0 {
+		return nil
+	}
+	_, err := s.do(ctx, call{step: "change roles", method: method, resource: rolesResource(userID), body: roles, want: http.StatusNoContent}, nil)
+	return err
+}
+
+func userResource(userID string) string { return "users/" + url.PathEscape(userID) }
+
+func rolesResource(userID string) string { return userResource(userID) + "/role-mappings/realm" }
