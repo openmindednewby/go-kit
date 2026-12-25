@@ -2,6 +2,7 @@
   "realm": "kit-admin-test",
   "enabled": true,
   "sslRequired": "none",
+  "passwordPolicy": "length(8)",
   "roles": { "realm": [{ "name": "reader" }, { "name": "editor" }, { "name": "auditor" }] },
   "clients": [
     {

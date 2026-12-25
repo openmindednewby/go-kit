@@ -71,6 +71,11 @@ func hasStatus(err error, status int) bool {
 	return errors.As(err, &refused) && refused.status == status
 }
 
+type tokens struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+}
+
 type session struct {
 	client *Client
 	token  string
@@ -91,38 +96,58 @@ func (c *Client) open(ctx context.Context, scope tenant.Scope) (session, error) 
 	if c.cfg.URL == "" {
 		return session{}, ErrNotConfigured
 	}
-	token, err := c.grant(ctx, url.Values{"grant_type": {"client_credentials"}})
-	return session{client: c, token: token}, err
+	granted, err := c.grant(ctx, url.Values{"grant_type": {"client_credentials"}})
+	return session{client: c, token: granted.AccessToken}, err
 }
 
-func (c *Client) grant(ctx context.Context, form url.Values) (string, error) {
+func (c *Client) grant(ctx context.Context, form url.Values) (tokens, error) {
+	res, err := c.postForm(ctx, "token", form)
+	if err != nil {
+		return tokens{}, err
+	}
+	defer closeBody(res)
+	var answer struct {
+		tokens
+		Error string `json:"error"`
+	}
+	decodeErr := json.NewDecoder(res.Body).Decode(&answer)
+	if res.StatusCode == http.StatusUnauthorized && answer.Error == invalidGrant {
+		return tokens{}, ErrWrongPassword
+	}
+	if res.StatusCode != http.StatusOK {
+		return tokens{}, &statusError{step: "token", status: res.StatusCode}
+	}
+	if decodeErr != nil || answer.AccessToken == "" {
+		return tokens{}, errors.New("keycloakadmin: token: no access token")
+	}
+	return answer.tokens, nil
+}
+
+func (c *Client) endGrant(ctx context.Context, granted tokens) error {
+	res, err := c.postForm(ctx, "logout", url.Values{"refresh_token": {granted.RefreshToken}})
+	if err != nil {
+		return err
+	}
+	defer closeBody(res)
+	if res.StatusCode != http.StatusNoContent {
+		return &statusError{step: "logout", status: res.StatusCode}
+	}
+	return nil
+}
+
+func (c *Client) postForm(ctx context.Context, endpoint string, form url.Values) (*http.Response, error) {
 	form.Set("client_id", c.cfg.ClientID)
 	form.Set("client_secret", c.cfg.ClientSecret)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.realmURL("/realms/")+"/protocol/openid-connect/token", strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.realmURL("/realms/")+"/protocol/openid-connect/"+endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", fmt.Errorf("keycloakadmin: token: %w", err)
+		return nil, fmt.Errorf("keycloakadmin: %s: %w", endpoint, err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("keycloakadmin: token: %w", err)
+		return nil, fmt.Errorf("keycloakadmin: %s: %w", endpoint, err)
 	}
-	defer closeBody(res)
-	var answer struct {
-		AccessToken string `json:"access_token"`
-		Error       string `json:"error"`
-	}
-	decodeErr := json.NewDecoder(res.Body).Decode(&answer)
-	if res.StatusCode == http.StatusUnauthorized && answer.Error == invalidGrant {
-		return "", ErrWrongPassword
-	}
-	if res.StatusCode != http.StatusOK {
-		return "", &statusError{step: "token", status: res.StatusCode}
-	}
-	if decodeErr != nil || answer.AccessToken == "" {
-		return "", errors.New("keycloakadmin: token: no access token")
-	}
-	return answer.AccessToken, nil
+	return res, nil
 }
 
 func (s session) do(ctx context.Context, c call, out any) (http.Header, error) {

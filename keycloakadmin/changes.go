@@ -3,6 +3,7 @@ package keycloakadmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -74,6 +75,7 @@ func (c *Client) SetPassword(ctx context.Context, scope tenant.Scope, userID, pa
 // ChangePassword checks current with a password grant, then sets next; a refused current password is ErrWrongPassword.
 // It ends every session of the user, the caller's own included, so the user signs in again with next.
 // An error may come after the password was replaced, when ending the sessions failed; then repeat with next as current.
+// When Keycloak refuses next, only the session opened to check current is ended.
 func (c *Client) ChangePassword(ctx context.Context, scope tenant.Scope, userID, current, next string) error {
 	s, stored, err := c.openUser(ctx, scope, userID)
 	if err != nil {
@@ -83,10 +85,14 @@ func (c *Client) ChangePassword(ctx context.Context, scope tenant.Scope, userID,
 	if err := json.Unmarshal(stored, &user); err != nil {
 		return fmt.Errorf("keycloakadmin: read user: %w", err)
 	}
-	if _, err := c.grant(ctx, url.Values{"grant_type": {"password"}, "username": {user.Username}, "password": {current}, "scope": {"openid"}}); err != nil {
+	granted, err := c.grant(ctx, url.Values{"grant_type": {"password"}, "username": {user.Username}, "password": {current}, "scope": {"openid"}})
+	if err != nil {
 		return err
 	}
-	return s.resetPassword(ctx, userID, next)
+	if err := s.resetPassword(ctx, userID, next); err != nil {
+		return errors.Join(err, c.endGrant(context.WithoutCancel(ctx), granted))
+	}
+	return nil
 }
 
 func (c *Client) openUser(ctx context.Context, scope tenant.Scope, userID string) (session, json.RawMessage, error) {

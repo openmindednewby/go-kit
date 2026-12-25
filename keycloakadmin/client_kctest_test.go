@@ -70,6 +70,7 @@ func TestClient_WithRealKeycloak_ManagesTheUsersOfOneTenant(t *testing.T) {
 	t.Run("SetPassword_WithNewPassword_ReplacesTheOldOne", rig.passwordIsReplaced)
 	t.Run("ChangePassword_WithWrongThenRightCurrent_ChangesOnlyOnRight", rig.changeNeedsCurrent)
 	t.Run("Changes_WhenPasswordOrSwitchChanges_EndEverySession", rig.changesEndSessions)
+	t.Run("ChangePassword_WhenTheNewPasswordIsRefused_EndsOnlyItsOwnSession", rig.refusedChangeKeepsOnlyOtherSessions)
 	t.Run("Changes_WithAnotherTenantsUser_ReturnErrUnknownUserAndChangeNothing", rig.otherTenantIsUnknown)
 }
 
