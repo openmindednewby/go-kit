@@ -55,6 +55,7 @@ type Query struct {
 }
 
 // Migrations returns the goose SQL migration for platform.history_entries, whose trigger refuses update, delete and truncate.
+// The table owner can disable that trigger, so the app must not connect as the role that runs the migrations.
 func Migrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {

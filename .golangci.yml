@@ -37,7 +37,7 @@ linters:
           files: ["$all", "!$test", "!**/infra/**", "!**/pg/**", "!**/pgtest/**", "!**/migrate/**", "!**/idempotency/**", "!**/lease/**", "!**/seqlog/**"]
           deny:
             - pkg: github.com/jackc/pgx
-              desc: "wrapperimports: class B pgx only in infra or go-kit/pg (DEP-GOV-1 rule 2)"
+              desc: "wrapperimports: class B pgx only in infra or go-kit pg, pgtest, migrate, idempotency, lease, seqlog (DEP-GOV-1 rule 2)"
             - pkg: github.com/pressly/goose
               desc: "wrapperimports: class B goose only in go-kit/migrate (DEP-GOV-1 rule 2)"
         migrateban:

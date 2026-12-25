@@ -74,6 +74,7 @@ func Add(ctx context.Context, tx pg.Tx, scope tenant.Scope, d Draft) error {
 
 // Take claims due messages of every tenant, oldest due first, skipping rows another taker holds.
 // A message neither finished nor put back within Hold is due again, so its work can run more than once.
+// Commit Take before the work starts: a rollback returns the messages to every taker, and Hold counts from the start of the transaction.
 func Take(ctx context.Context, db pg.Tx, o TakeOptions) ([]Message, error) {
 	if o.Limit < 1 || o.Hold <= 0 {
 		return nil, errTakeOptions
