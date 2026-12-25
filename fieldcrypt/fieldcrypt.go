@@ -35,7 +35,7 @@ type Keyring struct {
 	macKey  []byte
 }
 
-// Parse reads "id:base64key,id:base64key" and the id that seals new values.
+// Parse reads "id:base64key,id:base64key" and the id that seals new values; its errors name the entry number only, never an id or a key.
 func Parse(spec, current string) (*Keyring, error) {
 	ring := &Keyring{current: strings.TrimSpace(current), keys: map[string]cipher.AEAD{}}
 	for i, entry := range strings.Split(spec, ",") {
@@ -45,7 +45,10 @@ func Parse(spec, current string) (*Keyring, error) {
 		}
 		raw, err := base64.StdEncoding.DecodeString(encoded)
 		if err != nil || len(raw) != keyBytes {
-			return nil, fmt.Errorf("fieldcrypt: key %s must be %d base64 bytes", id, keyBytes)
+			return nil, fmt.Errorf("fieldcrypt: key entry %d must hold %d base64 bytes", i+1, keyBytes)
+		}
+		if _, repeated := ring.keys[id]; repeated {
+			return nil, fmt.Errorf("fieldcrypt: key entry %d repeats the id of an earlier entry", i+1)
 		}
 		aead, err := newAEAD(raw)
 		if err != nil {
@@ -57,7 +60,7 @@ func Parse(spec, current string) (*Keyring, error) {
 		}
 	}
 	if _, ok := ring.keys[ring.current]; !ok {
-		return nil, fmt.Errorf("fieldcrypt: current key %q is not in the ring", ring.current)
+		return nil, errors.New("fieldcrypt: the current key id is not in the ring")
 	}
 	return ring, nil
 }

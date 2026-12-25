@@ -93,13 +93,51 @@ func TestParse_WithCurrentIDMissingFromSpec_Fails(t *testing.T) {
 	}
 }
 
-func TestParse_WithEntryWithoutAnID_FailsWithoutShowingTheKey(t *testing.T) {
-	bare := key(7)
+func TestParse_WithAKeyInTheWrongPlace_FailsWithoutShowingIt(t *testing.T) {
+	secret := key(7)
 
-	_, err := fieldcrypt.Parse("k1:"+key(1)+","+bare, "k1")
+	for name, in := range map[string]struct{ spec, current string }{
+		"key without an id":    {"k1:" + key(1) + "," + secret, "k1"},
+		"id and key swapped":   {"k1:" + key(1) + "," + secret + ":k2", "k1"},
+		"key as current id":    {"k1:" + key(1), secret},
+		"key used as its id":   {secret + ":" + secret + "," + secret + ":" + secret, "k1"},
+		"key as id, short key": {secret + ":c2hvcnQ=", "k1"},
+	} {
+		_, err := fieldcrypt.Parse(in.spec, in.current)
 
-	if err == nil || strings.Contains(err.Error(), bare) {
-		t.Fatalf("err %v; want an error that does not contain the key", err)
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: err %v; want an error that does not contain the key", name, err)
+		}
+	}
+}
+
+func TestParse_WithARepeatedID_Fails(t *testing.T) {
+	_, err := fieldcrypt.Parse("k1:"+key(1)+",k2:"+key(2)+",k1:"+key(3), "k2")
+
+	if err == nil || !strings.Contains(err.Error(), "entry 3") {
+		t.Fatalf("err %v; want an error naming entry 3", err)
+	}
+}
+
+func TestDev_WhenBuiltTwice_OpensItsOwnValuesButNoOtherRingDoes(t *testing.T) {
+	sealed, err := fieldcrypt.Dev().Seal("sample-value", "c")
+
+	opened, openErr := fieldcrypt.Dev().OpenSealed(sealed, "c")
+
+	_, otherErr := ring(t, "dev:"+key(1), "dev").OpenSealed(sealed, "c")
+	if err != nil || openErr != nil || opened != "sample-value" || otherErr == nil {
+		t.Fatalf("seal %v, opened %q err %v, other ring err %v; want sample-value and an error from the other ring", err, opened, openErr, otherErr)
+	}
+}
+
+func TestNeedsRotation_WithValueUnderTheCurrentKey_ReturnsFalse(t *testing.T) {
+	keys := ring(t, "k1:"+key(1)+",k2:"+key(2), "k2")
+	sealed, err := keys.Seal("sample-value", "c")
+
+	needed := keys.NeedsRotation(sealed)
+
+	if err != nil || needed {
+		t.Fatalf("seal err %v, needs rotation %v; want nil and false", err, needed)
 	}
 }
 
