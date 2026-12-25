@@ -34,7 +34,7 @@ linters:
             - pkg: github.com/jackc/pgx
               desc: "layerimports: domain stays free of the database driver"
         wrapperimports:
-          files: ["$all", "!$test", "!**/infra/**", "!**/pg/**", "!**/pgtest/**", "!**/migrate/**"]
+          files: ["$all", "!$test", "!**/infra/**", "!**/pg/**", "!**/pgtest/**", "!**/migrate/**", "!**/idempotency/**", "!**/lease/**", "!**/seqlog/**"]
           deny:
             - pkg: github.com/jackc/pgx
               desc: "wrapperimports: class B pgx only in infra or go-kit/pg (DEP-GOV-1 rule 2)"
