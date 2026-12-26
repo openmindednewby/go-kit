@@ -1,0 +1,9 @@
+# 2026/12/26 20:27:38.249037 [TestPercent_WithAnyAmounts_AddsUpAndStaysWithinACent] [rapid] draw amounts: []money.Cents{}
+# 2026/12/26 20:27:38.249037 [TestPercent_WithAnyAmounts_AddsUpAndStaysWithinACent] [rapid] draw hundredths of a percent: 0
+# 2026/12/26 20:27:38.249037 [TestPercent_WithAnyAmounts_AddsUpAndStaysWithinACent] {Total: Parts:[]}, money: not built; want parts that add up
+# 
+v0.4.8#12971263264702495756
+0x0
+0x0
+0x0
+0x0

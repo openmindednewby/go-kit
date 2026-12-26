@@ -1,0 +1,9 @@
+# 2026/12/26 20:27:38.252988 [TestPercent_WithTheOppositeAmounts_GivesTheOppositeParts] [rapid] draw amounts: []money.Cents{}
+# 2026/12/26 20:27:38.252988 [TestPercent_WithTheOppositeAmounts_GivesTheOppositeParts] [rapid] draw hundredths of a percent: 0
+# 2026/12/26 20:27:38.252988 [TestPercent_WithTheOppositeAmounts_GivesTheOppositeParts] {Total: Parts:[]} and back {Total: Parts:[]} (money: not built, money: not built); want exact opposites
+# 
+v0.4.8#16415785499937023099
+0x0
+0x0
+0x0
+0x0

@@ -1,0 +1,17 @@
+# 2026/12/26 20:36:48.754241 [TestPercent_WithTheOppositeAmounts_GivesTheOppositeParts] [rapid] draw amounts: []money.Cents{-2, -2}
+# 2026/12/26 20:36:48.754241 [TestPercent_WithTheOppositeAmounts_GivesTheOppositeParts] [rapid] draw hundredths of a percent: 1250
+# 2026/12/26 20:36:48.754241 [TestPercent_WithTheOppositeAmounts_GivesTheOppositeParts] {Total:-0.01 Parts:[0.00 -0.01]} and back {Total:0.01 Parts:[-0.01 0.00]} (<nil>, <nil>); want exact opposites
+# 
+v0.4.8#4440322662962078108
+0x5555555555555
+0x10000000000000
+0x0
+0x1
+0x5555555555555
+0x10000000000000
+0x0
+0x1
+0x0
+0x0
+0x1562983d4bc6c8
+0x4e2
