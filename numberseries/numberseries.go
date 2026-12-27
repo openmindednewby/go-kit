@@ -21,6 +21,10 @@ var (
 	ErrNoTransaction = errors.New("numberseries: a number is taken only inside a transaction")
 	// ErrNoName means that the series has no name.
 	ErrNoName = errors.New("numberseries: a series needs a name")
+	// ErrBelowGiven means that a correction names a number below one that was given out.
+	ErrBelowGiven = errors.New("numberseries: a number above this one was given out")
+	// ErrCorrection means that a correction lacks a reason or a person, or that its date is not in its year or is after today.
+	ErrCorrection = errors.New("numberseries: the correction is not complete")
 	// ErrMismatch means that the stored records do not match the numbers given out.
 	ErrMismatch = errors.New("numberseries: records do not match the series")
 )
@@ -35,7 +39,7 @@ type Number struct {
 	Date  time.Time
 }
 
-// Found is what the caller's own table holds of one series and year.
+// Found is what the caller's own table holds of one series and year; Highest is 0 when it holds none.
 type Found struct{ Count, Highest int64 }
 
 // Numbers gives out numbers; Zone decides which day and year it is, nil means UTC.
@@ -44,7 +48,7 @@ type Numbers struct {
 	Zone  *time.Location
 }
 
-// Migrations returns the goose SQL migration for platform.number_series and platform.number_series_years.
+// Migrations returns the goose SQL migration for platform.number_series, its years and its corrections.
 func Migrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {
@@ -60,55 +64,38 @@ func (n Numbers) Take(ctx context.Context, tx pg.Tx, scope tenant.Scope, series 
 	if err != nil {
 		return Number{}, err
 	}
-	today := n.today()
-	if today.Before(current.last.Date) {
-		return Number{}, fmt.Errorf("%w: %s after %s", ErrClockBack, today.Format(time.DateOnly), current.last.Date.Format(time.DateOnly))
-	}
-	next := Number{Year: today.Year(), Value: 1, Date: today}
-	if next.Year == current.last.Year {
-		next.Value = current.last.Value + 1
-	}
-	done, err := tx.Exec(ctx, "UPDATE platform.number_series SET year = $3, last_number = $4, last_date = $5 "+
-		"WHERE tenant_id = $1 AND series = $2 AND pg_current_xact_id()::text = $6", scope.ID(), series, next.Year, next.Value, next.Date, current.transaction)
+	next := Number{Date: n.today()}
+	next.Year = next.Date.Year()
+	last, err := Last(ctx, tx, scope, series, next.Year)
 	if err != nil {
-		return Number{}, fmt.Errorf("numberseries: take %s: %w", series, err)
+		return Number{}, err
 	}
-	if done.RowsAffected() == 0 {
-		return Number{}, ErrNoTransaction
+	next.Value = last.Value + 1
+	for _, before := range []time.Time{current.date, last.Date} {
+		if next.Date.Before(before) {
+			return Number{}, fmt.Errorf("%w: %s after %s", ErrClockBack, next.Date.Format(time.DateOnly), before.Format(time.DateOnly))
+		}
 	}
-	if current.last.Value > 0 && current.last.Year != next.Year {
-		return next, closeYear(ctx, tx, scope, series, current.last)
-	}
-	return next, nil
+	return next, current.store(ctx, tx, scope, series, next, 0)
 }
 
 // Last returns the last number of a series and year, the zero Number when there is none.
 func Last(ctx context.Context, db pg.Tx, scope tenant.Scope, series string, year int) (Number, error) {
-	if scope.ID() == "" {
-		return Number{}, tenant.ErrMissing
+	stored, err := yearOf(ctx, db, scope, series, year)
+	if stored.last.Value == 0 {
+		return Number{}, err
 	}
-	rows, err := db.Query(ctx, "SELECT year, last_number, last_date FROM platform.number_series WHERE tenant_id = $1 AND series = $2 AND year = $3 AND last_number > 0 "+
-		"UNION ALL SELECT year, last_number, last_date FROM platform.number_series_years WHERE tenant_id = $1 AND series = $2 AND year = $3", scope.ID(), series, year)
-	if err != nil {
-		return Number{}, fmt.Errorf("numberseries: last of %s: %w", series, err)
-	}
-	defer rows.Close()
-	var last Number
-	for rows.Next() {
-		if err := rows.Scan(&last.Year, &last.Value, &last.Date); err != nil {
-			return Number{}, fmt.Errorf("numberseries: last of %s: %w", series, err)
-		}
-	}
-	return last, rows.Err()
+	return stored.last, err
 }
 
 // Check compares the caller's records of a series and year with the numbers given out and returns ErrMismatch when one is missing or too many.
+// It sees only how many records there are and the highest, so the caller's table needs a unique index on tenant, series, year and number.
 // It holds the series while count runs, so call it inside a transaction and let count read through the same one.
 func Check(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string, year int, count func() (Found, error)) error {
 	if _, err := hold(ctx, tx, scope, series); err != nil {
 		return err
 	}
-	last, err := Last(ctx, tx, scope, series, year)
+	stored, err := yearOf(ctx, tx, scope, series, year)
 	if err != nil {
 		return err
 	}
@@ -116,42 +103,8 @@ func Check(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string, yea
 	if err != nil {
 		return fmt.Errorf("numberseries: count %s: %w", series, err)
 	}
-	if found.Count != last.Value || found.Highest != last.Value {
-		return fmt.Errorf("%w: %s of %d gave out %d numbers, found %d with the highest %d", ErrMismatch, series, year, last.Value, found.Count, found.Highest)
-	}
-	return nil
-}
-
-type held struct {
-	last        Number
-	transaction string
-}
-
-func hold(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string) (held, error) {
-	if scope.ID() == "" {
-		return held{}, tenant.ErrMissing
-	}
-	if series == "" {
-		return held{}, ErrNoName
-	}
-	var one held
-	var date *time.Time
-	err := tx.QueryRow(ctx, "INSERT INTO platform.number_series (tenant_id, series) VALUES ($1, $2) "+
-		"ON CONFLICT (tenant_id, series) DO UPDATE SET series = excluded.series RETURNING year, last_number, last_date, pg_current_xact_id()::text", scope.ID(), series).
-		Scan(&one.last.Year, &one.last.Value, &date, &one.transaction)
-	if err != nil {
-		return held{}, fmt.Errorf("numberseries: hold %s: %w", series, err)
-	}
-	if date != nil {
-		one.last.Date = *date
-	}
-	return one, nil
-}
-
-func closeYear(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string, last Number) error {
-	if _, err := tx.Exec(ctx, "INSERT INTO platform.number_series_years (tenant_id, series, year, last_number, last_date) VALUES ($1, $2, $3, $4, $5)",
-		scope.ID(), series, last.Year, last.Value, last.Date); err != nil {
-		return fmt.Errorf("numberseries: close %d of %s: %w", last.Year, series, err)
+	if want := stored.last.Value - stored.noRecords; found.Count != want || found.Highest > stored.last.Value {
+		return fmt.Errorf("%w: %s of %d stands at %d and needs %d records, found %d with the highest %d", ErrMismatch, series, year, stored.last.Value, want, found.Count, found.Highest)
 	}
 	return nil
 }
@@ -161,6 +114,10 @@ func (n Numbers) today() time.Time {
 	if zone == nil {
 		zone = time.UTC
 	}
-	year, month, day := n.Clock.Now().In(zone).Date()
+	return dayOf(n.Clock.Now().In(zone))
+}
+
+func dayOf(moment time.Time) time.Time {
+	year, month, day := moment.Date()
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }

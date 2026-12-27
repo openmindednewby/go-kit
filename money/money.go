@@ -80,7 +80,10 @@ func Percent(percent *big.Rat, amounts []Cents) (Rated, error) {
 		return Rated{}, err
 	}
 	parts, err := shareOut(total, exact, isOpposite(sum, exact))
-	return Rated{Total: total, Parts: parts}, err
+	if err != nil {
+		return Rated{}, err
+	}
+	return Rated{Total: total, Parts: parts}, nil
 }
 
 // Part is what a part of the whole is worth after the parts done before it; all parts together give exactly the amount.
@@ -99,28 +102,29 @@ func Part(amount Cents, done, part, whole *big.Rat) (Cents, error) {
 func (c Cents) rat() *big.Rat { return new(big.Rat).SetInt64(int64(c)) }
 
 func shareOut(total Cents, exact []*big.Rat, opposite bool) ([]Cents, error) {
-	parts, cutOff, order := make([]Cents, len(exact)), make([]*big.Rat, len(exact)), make([]int, len(exact))
-	sign := Cents(1)
+	cut, cutOff, order := make([]*big.Int, len(exact)), make([]*big.Rat, len(exact)), make([]int, len(exact))
+	sign := big.NewInt(1)
 	if opposite {
-		sign = -1
+		sign.Neg(sign)
 	}
-	missing := sign * total
+	missing := new(big.Int).Mul(sign, big.NewInt(int64(total)))
 	for i, one := range exact {
-		value := new(big.Rat).Mul(sign.rat(), one)
-		whole := floor(value)
-		cut, err := fit(whole)
+		value := new(big.Rat).Mul(new(big.Rat).SetInt(sign), one)
+		cut[i], order[i] = floor(value), i
+		cutOff[i] = value.Sub(value, new(big.Rat).SetInt(cut[i]))
+		missing.Sub(missing, cut[i])
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cutOff[b].Cmp(cutOff[a]) })
+	for _, i := range order[:missing.Int64()] {
+		cut[i].Add(cut[i], big.NewInt(1))
+	}
+	parts := make([]Cents, len(exact))
+	for i, one := range cut {
+		part, err := fit(one.Mul(one, sign))
 		if err != nil {
 			return nil, err
 		}
-		parts[i], cutOff[i], order[i] = cut, value.Sub(value, new(big.Rat).SetInt(whole)), i
-		missing -= cut
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return cutOff[b].Cmp(cutOff[a]) })
-	for _, i := range order[:missing] {
-		parts[i]++
-	}
-	for i := range parts {
-		parts[i] *= sign
+		parts[i] = part
 	}
 	return parts, nil
 }

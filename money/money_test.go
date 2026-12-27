@@ -100,6 +100,18 @@ func TestPercent_WithAResultThatDoesNotFit_ReturnsErrTooLarge(t *testing.T) {
 	}
 }
 
+func TestPercent_WithAPartAtTheLimit_FitsOrReturnsErrTooLarge(t *testing.T) {
+	over, overErr := money.Percent(rat(t, "110"), []money.Cents{8384883669867978007, -10})
+	lowest, err := money.Percent(rat(t, "100"), []money.Cents{-9223372036854775808})
+
+	if !errors.Is(overErr, money.ErrTooLarge) {
+		t.Errorf("one cent above the limit: %+v, %v; want ErrTooLarge", over, overErr)
+	}
+	if err != nil || lowest.Total != -9223372036854775808 || !slices.Equal(lowest.Parts, []money.Cents{-9223372036854775808}) {
+		t.Errorf("the lowest amount: %+v, %v; want it unchanged", lowest, err)
+	}
+}
+
 func TestPart_WithPiecesGivenBackOneByOne_AddsUpToTheAmount(t *testing.T) {
 	for name, tc := range map[string]struct {
 		amount money.Cents

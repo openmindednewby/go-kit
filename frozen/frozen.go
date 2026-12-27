@@ -22,8 +22,8 @@ type Seal struct {
 }
 
 // Migrations returns the goose SQL migration for platform.freeze(table, deletable), which a later migration of the caller calls for each table.
-// It refuses update, delete and truncate; rows whose boolean column named by deletable is true may be deleted.
-// The table owner can disable the trigger, so the app must not connect as the role that runs the migrations.
+// It refuses update, delete and truncate; rows whose boolean column named by deletable is true may be deleted. Only a plain table can be frozen.
+// The table owner, a superuser and a role that may set session_replication_role get past the trigger, so the app must connect as none of them.
 func Migrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {

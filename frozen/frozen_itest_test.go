@@ -9,6 +9,7 @@ import (
 
 	"github.com/openmindednewby/go-kit/frozen"
 	"github.com/openmindednewby/go-kit/migrate"
+	"github.com/openmindednewby/go-kit/pg"
 	"github.com/openmindednewby/go-kit/pgtest"
 )
 
@@ -89,6 +90,44 @@ func TestFreeze_WithAColumnThatCannotDecide_RefusesTheMigration(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "boolean NOT NULL") {
 			t.Errorf("%s: %v; want a refusal that says boolean NOT NULL", name, err)
 		}
+	}
+}
+
+func TestFreeze_WithATableOfPartsOrChildren_RefusesTheMigration(t *testing.T) {
+	t.Parallel()
+	const parts = "CREATE TABLE years (year int NOT NULL) PARTITION BY LIST (year);\nCREATE TABLE year_2027 PARTITION OF years FOR VALUES IN (2027);\n"
+	const family = "CREATE TABLE parent (id int);\nCREATE TABLE child () INHERITS (parent);\n"
+	for name, tc := range map[string][2]string{
+		"partitioned": {parts, "years"}, "partition": {parts, "year_2027"}, "with children": {family, "parent"}, "child": {family, "child"},
+		"view": {"CREATE VIEW seen AS SELECT 1 AS id;\n", "seen"},
+	} {
+		db := pgtest.New(t, nil)
+
+		err := migrate.Up(t.Context(), db.MigratorDSN(), with(t, "-- +goose Up\n"+tc[0]+"SELECT platform.freeze('"+tc[1]+"');\n"))
+
+		if err == nil || !strings.Contains(err.Error(), "plain table") {
+			t.Errorf("%s: %v; want a refusal that says plain table", name, err)
+		}
+	}
+}
+
+func TestFreeze_WithPlantedFunctions_StillKeepsRealRows(t *testing.T) {
+	t.Parallel()
+	db := newDB(t)
+	db.Exec(t, "CREATE SCHEMA planted AUTHORIZATION "+db.AppRole())
+	app, err := pg.Open(t.Context(), db.AppDSN()+"&search_path=planted,pg_catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	if _, err := app.Exec(t.Context(), `CREATE FUNCTION planted.to_jsonb(shop.receipts) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{"sample": true}'::jsonb $$`); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = app.Exec(t.Context(), "DELETE FROM shop.receipts WHERE id = 1")
+
+	if n := db.Count(t, "SELECT count(*) FROM shop.receipts WHERE id = 1"); err == nil || n != 1 {
+		t.Fatalf("delete %v, %d real receipts left; want it refused and 1", err, n)
 	}
 }
 

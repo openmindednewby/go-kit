@@ -21,15 +21,21 @@ err := pool.InTx(ctx, func(tx pg.Tx) error {
 })
 ```
 
-`numberseries.Check` compares your records of one year with the numbers given out. It cannot see numbers lost with a restored backup, because the series goes back with it.
+`numberseries.Check` compares how many records you have of one year, and the highest, with the numbers given out. Give your table a unique index on tenant, series, year and number: without it, records 1, 1 and 3 look complete.
+
+`SetLast` is for an operator and keeps who, why, old and new. The number never goes below one that was given out; the date may go back. You need it in three cases:
+
+- The clock was wrong: one number taken in the wrong year blocks the series until that date. Fix the clock, then set the last number of the right year.
+- A backup was restored: the series went back with it, and `Check` cannot see that. Set the last number that people outside hold, then enter the lost records.
+- You go on with an older series: set its last number with `NoRecords`, so `Check` expects no records of it.
 
 `money` calculates with whole cents. `Percent` rounds once and shares the cents out: 5% of three times 10.10 is 1.52, shared as 0.51, 0.51 and 0.50. `Part` splits an amount over partial quantities so that all parts add up to it.
 
-`frozen` keeps rows as they were written. Call it in the migration that creates the table; the second argument names a boolean column whose rows may be deleted, for example sample data:
+`frozen` keeps rows as they were written. Call it in the migration that creates the table; the second argument names a boolean column whose rows may be deleted, for example sample data. Only a plain table can be frozen, without partitions, parents or children:
 
 ```sql
 SELECT platform.freeze('shop.receipts', 'sample');
 SELECT platform.freeze('shop.receipt_files');
 ```
 
-Store `frozen.SealOf(content)` beside a file and call `Check` before you hand the file out. The owner of the table can switch the trigger off, so the app must connect as another role.
+Store `frozen.SealOf(content)` beside a file and call `Check` before you hand the file out. Three can get past the trigger: the owner of the table, a superuser, and a role that may set `session_replication_role`. The app must connect as none of them.
