@@ -66,17 +66,17 @@ func (n Numbers) Take(ctx context.Context, tx pg.Tx, scope tenant.Scope, series 
 	}
 	next := Number{Date: n.today()}
 	next.Year = next.Date.Year()
-	last, err := Last(ctx, tx, scope, series, next.Year)
+	stored, err := yearOf(ctx, tx, scope, series, next.Year)
 	if err != nil {
 		return Number{}, err
 	}
-	next.Value = last.Value + 1
-	for _, before := range []time.Time{current.date, last.Date} {
+	next.Value = stored.last.Value + 1
+	for _, before := range []time.Time{current.date, stored.last.Date} {
 		if next.Date.Before(before) {
 			return Number{}, fmt.Errorf("%w: %s after %s", ErrClockBack, next.Date.Format(time.DateOnly), before.Format(time.DateOnly))
 		}
 	}
-	return next, current.store(ctx, tx, scope, series, next, 0)
+	return next, current.store(ctx, tx, scope, series, next.Date, storedYear{last: next, given: next.Value, noRecords: stored.noRecords})
 }
 
 // Last returns the last number of a series and year, the zero Number when there is none.
@@ -103,7 +103,8 @@ func Check(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string, yea
 	if err != nil {
 		return fmt.Errorf("numberseries: count %s: %w", series, err)
 	}
-	if want := stored.last.Value - stored.noRecords; found.Count != want || found.Highest > stored.last.Value {
+	want := stored.last.Value - stored.noRecords
+	if found.Count != want || found.Highest > stored.last.Value || want > 0 && found.Highest < stored.given {
 		return fmt.Errorf("%w: %s of %d stands at %d and needs %d records, found %d with the highest %d", ErrMismatch, series, year, stored.last.Value, want, found.Count, found.Highest)
 	}
 	return nil

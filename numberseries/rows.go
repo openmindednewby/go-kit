@@ -15,8 +15,8 @@ type held struct {
 }
 
 type storedYear struct {
-	last      Number
-	noRecords int64
+	last             Number
+	given, noRecords int64
 }
 
 func hold(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string) (held, error) {
@@ -43,32 +43,32 @@ func yearOf(ctx context.Context, db pg.Tx, scope tenant.Scope, series string, ye
 	if scope.ID() == "" {
 		return storedYear{}, tenant.ErrMissing
 	}
-	rows, err := db.Query(ctx, "SELECT year, last_number, last_date, no_records FROM platform.number_series_years WHERE tenant_id = $1 AND series = $2 AND year = $3", scope.ID(), series, year)
+	rows, err := db.Query(ctx, "SELECT year, last_number, last_date, given, no_records FROM platform.number_series_years WHERE tenant_id = $1 AND series = $2 AND year = $3", scope.ID(), series, year)
 	if err != nil {
 		return storedYear{}, fmt.Errorf("numberseries: read %s: %w", series, err)
 	}
 	defer rows.Close()
 	var stored storedYear
 	for rows.Next() {
-		if err := rows.Scan(&stored.last.Year, &stored.last.Value, &stored.last.Date, &stored.noRecords); err != nil {
+		if err := rows.Scan(&stored.last.Year, &stored.last.Value, &stored.last.Date, &stored.given, &stored.noRecords); err != nil {
 			return storedYear{}, fmt.Errorf("numberseries: read %s: %w", series, err)
 		}
 	}
 	return stored, rows.Err()
 }
 
-func (h held) store(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string, last Number, noRecords int64) error {
+func (h held) store(ctx context.Context, tx pg.Tx, scope tenant.Scope, series string, date time.Time, year storedYear) error {
 	done, err := tx.Exec(ctx, "UPDATE platform.number_series SET last_date = $3 WHERE tenant_id = $1 AND series = $2 AND pg_current_xact_id()::text = $4",
-		scope.ID(), series, last.Date, h.transaction)
+		scope.ID(), series, date, h.transaction)
 	if err != nil {
 		return fmt.Errorf("numberseries: store %s: %w", series, err)
 	}
 	if done.RowsAffected() == 0 {
 		return ErrNoTransaction
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO platform.number_series_years AS y (tenant_id, series, year, last_number, last_date, no_records) VALUES ($1, $2, $3, $4, $5, $6) "+
-		"ON CONFLICT (tenant_id, series, year) DO UPDATE SET last_number = excluded.last_number, last_date = excluded.last_date, no_records = y.no_records + excluded.no_records",
-		scope.ID(), series, last.Year, last.Value, last.Date, noRecords); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO platform.number_series_years (tenant_id, series, year, given, last_number, last_date, no_records) VALUES ($1, $2, $3, $4, $5, $6, $7) "+
+		"ON CONFLICT (tenant_id, series, year) DO UPDATE SET given = excluded.given, last_number = excluded.last_number, last_date = excluded.last_date, no_records = excluded.no_records",
+		scope.ID(), series, year.last.Year, year.given, year.last.Value, year.last.Date, year.noRecords); err != nil {
 		return fmt.Errorf("numberseries: store %s: %w", series, err)
 	}
 	return nil

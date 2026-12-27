@@ -73,7 +73,7 @@ func TestSetLast_WithNumbersGivenOutElsewhere_ExpectsNoRecordsOfThem(t *testing.
 	t.Parallel()
 	r := newRig(t)
 	older := corrected(number(2027, 500, "2027-03-01"))
-	older.NoRecords = true
+	older.NoRecords = 500
 
 	err := r.set(t, older)
 	before := r.check(t.Context(), scope, 2027)
@@ -101,6 +101,7 @@ func TestSetLast_WithAnythingUnsafe_RefusesAndChangesNothing(t *testing.T) {
 		"negative":             {corrected(number(2026, -1, "2026-03-10")), numberseries.ErrBelowGiven},
 		"no reason":            {numberseries.Correction{Last: good, Reason: " ", By: "ann"}, numberseries.ErrCorrection},
 		"nobody":               {numberseries.Correction{Last: good, Reason: "clock"}, numberseries.ErrCorrection},
+		"more without records": {numberseries.Correction{Last: good, NoRecords: 6, Reason: "older", By: "ann"}, numberseries.ErrCorrection},
 		"date of another year": {corrected(number(2027, 5, "2026-12-31")), numberseries.ErrCorrection},
 		"date after today":     {corrected(number(2027, 5, "2027-03-11")), numberseries.ErrCorrection},
 	} {
@@ -127,7 +128,7 @@ func TestSetLast_WhenDone_KeepsWhoWhyOldAndNewForGood(t *testing.T) {
 	}
 
 	const kept = `SELECT count(*) FROM platform.number_series_corrections WHERE tenant_id = 't1' AND series = 'tickets' AND year = 2027 AND old_number = 1 AND new_number = 7
-		AND old_date = '2027-03-10' AND new_date = '2027-03-09' AND reason = 'clock was wrong' AND changed_by = 'ann' AND NOT no_records`
+		AND old_date = '2027-03-10' AND new_date = '2027-03-09' AND reason = 'clock was wrong' AND changed_by = 'ann' AND old_no_records = 0 AND no_records = 0`
 	for _, statement := range []string{"UPDATE platform.number_series_corrections SET reason = 'x'", "DELETE FROM platform.number_series_corrections", "TRUNCATE platform.number_series_corrections"} {
 		if err := r.db.ExecAsApp(t.Context(), statement); err == nil {
 			t.Errorf("%s succeeded; want it refused", statement)

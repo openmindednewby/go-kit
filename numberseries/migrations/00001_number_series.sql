@@ -10,27 +10,30 @@ CREATE TABLE platform.number_series_years (
     tenant_id   text NOT NULL,
     series      text NOT NULL,
     year        integer NOT NULL,
-    last_number bigint NOT NULL CHECK (last_number >= 0),
+    given       bigint NOT NULL CHECK (given >= 0),
+    last_number bigint NOT NULL,
     last_date   date NOT NULL,
-    no_records  bigint NOT NULL DEFAULT 0,
+    no_records  bigint NOT NULL,
     PRIMARY KEY (tenant_id, series, year),
     FOREIGN KEY (tenant_id, series) REFERENCES platform.number_series (tenant_id, series),
     CHECK (extract(year FROM last_date) = year),
+    CHECK (last_number >= given),
     CHECK (no_records BETWEEN 0 AND last_number)
 );
 CREATE TABLE platform.number_series_corrections (
-    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id  text NOT NULL,
-    series     text NOT NULL,
-    year       integer NOT NULL,
-    old_number bigint NOT NULL,
-    new_number bigint NOT NULL,
-    old_date   date,
-    new_date   date NOT NULL,
-    no_records boolean NOT NULL,
-    reason     text NOT NULL CHECK (reason <> ''),
-    changed_by text NOT NULL CHECK (changed_by <> ''),
-    changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id      text NOT NULL,
+    series         text NOT NULL,
+    year           integer NOT NULL,
+    old_number     bigint NOT NULL,
+    new_number     bigint NOT NULL,
+    old_date       date,
+    new_date       date NOT NULL,
+    old_no_records bigint NOT NULL,
+    no_records     bigint NOT NULL,
+    reason         text NOT NULL CHECK (reason <> ''),
+    changed_by     text NOT NULL CHECK (changed_by <> ''),
+    changed_at     timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
 -- +goose StatementBegin
