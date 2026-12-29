@@ -52,7 +52,8 @@ func New(cfg Config) (*Limit, error) {
 }
 
 // Middleware answers 403 demo_account to the demo login outside its tenants or routes and to a request without claims or without any role.
-// Mount it after auth.Middleware on each route: it compares the pattern the router matched, so ahead of the router it refuses the demo login.
+// Mount it after auth.Middleware on the innermost route: it sees only the pattern of the last router before it, never a router behind it
+// or a prefix that http.StripPrefix removed. Never reuse a listed pattern under a stripped prefix: the demo login would pass there too.
 func (l *Limit) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := auth.ClaimsFromContext(r.Context())

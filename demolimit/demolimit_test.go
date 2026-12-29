@@ -208,13 +208,56 @@ func TestMiddleware_WithTheDemoRoleAtTheTopLevelOfTheToken_LimitsIt(t *testing.T
 	}
 }
 
-func TestMiddleware_WhenMountedAheadOfTheRouter_RefusesTheDemoRole(t *testing.T) {
+func TestMiddleware_WhenNoRouterRanBeforeIt_RefusesTheDemoRole(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/items", handler())
 	ahead := newLimit(t, config()).Middleware(mux)
 
 	rec := signedIn(t, ahead, authtest.Token{TenantID: demoTenant, Roles: []string{demoRole}}, http.MethodGet, "/v1/items")
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403", rec.Code)
+	}
+}
+
+func TestMiddleware_WhenAnotherRouterRunsBehindIt_KnownLimitLetsItsUnlistedRoutePass(t *testing.T) {
+	t.Parallel()
+	limit := newLimit(t, demolimit.Config{Role: demoRole, Tenants: []string{demoTenant}, Routes: []string{"GET /v1/items/{id}"}})
+	inner := http.NewServeMux()
+	inner.Handle("GET /v1/items/export", handler())
+	outer := http.NewServeMux()
+	outer.Handle("GET /v1/items/{id}", limit.Middleware(inner))
+
+	rec := signedIn(t, outer, authtest.Token{TenantID: demoTenant, Roles: []string{demoRole}}, http.MethodGet, "/v1/items/export")
+
+	if rec.Code != reached {
+		t.Fatalf("status %d, want %d: the limit now sees the router behind it, so correct the README and the Middleware comment", rec.Code, reached)
+	}
+}
+
+func TestMiddleware_WhenAListedPatternIsReusedUnderAStrippedPrefix_KnownLimitLetsItPass(t *testing.T) {
+	t.Parallel()
+	limit := newLimit(t, demolimit.Config{Role: demoRole, Tenants: []string{demoTenant}, Routes: []string{"GET /v1/items"}})
+	inner := http.NewServeMux()
+	inner.Handle("GET /v1/items", limit.Middleware(handler()))
+	outer := http.NewServeMux()
+	outer.Handle("/admin/", http.StripPrefix("/admin", inner))
+
+	rec := signedIn(t, outer, authtest.Token{TenantID: demoTenant, Roles: []string{demoRole}}, http.MethodGet, "/admin/v1/items")
+
+	if rec.Code != reached {
+		t.Fatalf("status %d, want %d: the limit now sees the stripped prefix, so correct the README and the Middleware comment", rec.Code, reached)
+	}
+}
+
+func TestNew_WhenTheCallerChangesItsRoutesLater_KeepsTheFirstOnes(t *testing.T) {
+	t.Parallel()
+	cfg := config()
+	limit := newLimit(t, cfg)
+	cfg.Routes[0] = "GET /v1/passwords"
+
+	rec := signedIn(t, mounted(limit), authtest.Token{TenantID: demoTenant, Roles: []string{demoRole}}, http.MethodGet, "/v1/passwords")
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403", rec.Code)
