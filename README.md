@@ -39,3 +39,12 @@ SELECT platform.freeze('shop.receipt_files');
 ```
 
 Store `frozen.SealOf(content)` beside a file and call `Check` before you hand the file out. Three can get past the trigger: the owner of the table, a superuser, and a role that may set `session_replication_role`. The app must connect as none of them.
+
+## A demo login that stays in the demo
+
+`demolimit` holds back one role: it passes only in the tenants you name and on the routes you list, everything else is 403 `demo_account`. No tenants means it is refused everywhere. People without the role are not limited. A missing role, or a route that does not parse or names no method, fails in `New`.
+
+```go
+limit, err := demolimit.New(demolimit.Config{Role: "shop-demo", Tenants: demoTenants, Routes: []string{"GET /v1/items"}})
+mux.Handle("GET /v1/items", auth.Middleware(verifier)(limit.Middleware(items)))
+```
