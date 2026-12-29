@@ -31,32 +31,32 @@ type Config struct {
 type Limit struct {
 	role    string
 	tenants []string
-	routes  *http.ServeMux
+	routes  []string
 }
 
-type allowedRoute struct{}
-
-func (allowedRoute) ServeHTTP(http.ResponseWriter, *http.Request) {}
-
-// New returns ErrConfig for a missing role or a route without a method or that does not parse; no tenants refuses the demo login everywhere.
+// New returns ErrConfig for a missing role, a role with space around it, or a route without a method or that does not parse; no tenants refuses the demo login everywhere.
 func New(cfg Config) (*Limit, error) {
 	if strings.TrimSpace(cfg.Role) == "" {
 		return nil, fmt.Errorf("%w: a role is required", ErrConfig)
 	}
-	routes := http.NewServeMux()
+	if strings.TrimSpace(cfg.Role) != cfg.Role {
+		return nil, fmt.Errorf("%w: role %q has space around it", ErrConfig, cfg.Role)
+	}
+	parsed := http.NewServeMux()
 	for _, pattern := range cfg.Routes {
-		if err := allow(routes, pattern); err != nil {
+		if err := checkRoute(parsed, pattern); err != nil {
 			return nil, err
 		}
 	}
-	return &Limit{role: cfg.Role, tenants: slices.Clone(cfg.Tenants), routes: routes}, nil
+	return &Limit{role: cfg.Role, tenants: slices.Clone(cfg.Tenants), routes: slices.Clone(cfg.Routes)}, nil
 }
 
-// Middleware answers 403 demo_account to the demo login outside its tenants or routes and to a request without claims; mount it after auth.Middleware.
+// Middleware answers 403 demo_account to the demo login outside its tenants or routes and to a request without claims or without any role.
+// Mount it after auth.Middleware on each route: it compares the pattern the router matched, so ahead of the router it refuses the demo login.
 func (l *Limit) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := auth.ClaimsFromContext(r.Context())
-		if !ok || (slices.Contains(claims.Roles, l.role) && !l.allows(claims, r)) {
+		if !ok || len(claims.Roles) == 0 || (slices.Contains(claims.Roles, l.role) && !l.allows(claims, r)) {
 			problem.Write(w, problem.Details{Type: refusedType, Title: refusedTitle, Status: http.StatusForbidden})
 			return
 		}
@@ -68,12 +68,10 @@ func (l *Limit) allows(claims auth.Claims, r *http.Request) bool {
 	if claims.TenantID == "" || !slices.Contains(l.tenants, claims.TenantID) {
 		return false
 	}
-	matched, _ := l.routes.Handler(r)
-	_, listed := matched.(allowedRoute)
-	return listed
+	return slices.Contains(l.routes, r.Pattern)
 }
 
-func allow(routes *http.ServeMux, pattern string) (err error) {
+func checkRoute(parsed *http.ServeMux, pattern string) (err error) {
 	if method, _, found := strings.Cut(pattern, " "); !found || method == "" {
 		return fmt.Errorf("%w: route %q names no method", ErrConfig, pattern)
 	}
@@ -82,6 +80,6 @@ func allow(routes *http.ServeMux, pattern string) (err error) {
 			err = fmt.Errorf("%w: route %q: %v", ErrConfig, pattern, cause)
 		}
 	}()
-	routes.Handle(pattern, allowedRoute{})
+	parsed.Handle(pattern, http.NotFoundHandler())
 	return nil
 }

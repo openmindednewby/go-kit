@@ -29,6 +29,10 @@ type call struct {
 	path   string
 }
 
+func appRoutes() []string {
+	return []string{"/", "GET /v1/items", "POST /v1/items", "GET /v1/items/{id}", "DELETE /v1/items/{id}", "DELETE /v1/items/archive", "GET /v1/passwords", "POST /v1/passwords"}
+}
+
 func config() demolimit.Config {
 	return demolimit.Config{Role: demoRole, Tenants: []string{demoTenant}, Routes: []string{"GET /v1/items", "DELETE /v1/items/{id}"}}
 }
@@ -46,22 +50,36 @@ func handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(reached) })
 }
 
-func send(t *testing.T, cfg demolimit.Config, c call) *httptest.ResponseRecorder {
+func mounted(limit *demolimit.Limit) http.Handler {
+	mux := http.NewServeMux()
+	for _, pattern := range appRoutes() {
+		mux.Handle(pattern, limit.Middleware(handler()))
+	}
+	return mux
+}
+
+func signedIn(t *testing.T, app http.Handler, token authtest.Token, method, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	signer := authtest.NewSigner(issuer)
 	verifier, err := auth.NewVerifier(auth.Config{Issuer: issuer, Audience: audience, Keys: signer.Keys()})
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
 	}
-	raw, err := signer.Sign(authtest.Token{Audience: audience, Subject: "user-1", TenantID: c.tenant, Roles: c.roles})
+	token.Audience, token.Subject = audience, "user-1"
+	raw, err := signer.Sign(token)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
-	req := httptest.NewRequest(c.method, c.path, nil)
+	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Authorization", "Bearer "+raw)
 	rec := httptest.NewRecorder()
-	auth.Middleware(verifier)(newLimit(t, cfg).Middleware(handler())).ServeHTTP(rec, req)
+	auth.Middleware(verifier)(app).ServeHTTP(rec, req)
 	return rec
+}
+
+func send(t *testing.T, cfg demolimit.Config, c call) *httptest.ResponseRecorder {
+	t.Helper()
+	return signedIn(t, mounted(newLimit(t, cfg)), authtest.Token{TenantID: c.tenant, Roles: c.roles}, c.method, c.path)
 }
 
 func TestMiddleware_WithDemoRoleOnAListedRouteInADemoTenant_ReachesTheHandler(t *testing.T) {
@@ -93,7 +111,7 @@ func TestMiddleware_WithDemoRoleOutsideItsTenantsOrRoutes_Returns403(t *testing.
 		"unlisted route":           {[]string{demoRole}, demoTenant, http.MethodGet, "/v1/passwords"},
 		"unlisted method":          {[]string{demoRole}, demoTenant, http.MethodPost, "/v1/items"},
 		"below a listed route":     {[]string{demoRole}, demoTenant, http.MethodGet, "/v1/items/7"},
-		"path that is not clean":   {[]string{demoRole}, demoTenant, http.MethodGet, "/v1/passwords/../items"},
+		"own route in a wildcard":  {[]string{demoRole}, demoTenant, http.MethodDelete, "/v1/items/archive"},
 		"demo role among others":   {[]string{"shopper", demoRole}, otherTenant, http.MethodGet, "/v1/items"},
 		"slash escaped in the id":  {[]string{demoRole}, demoTenant, http.MethodGet, "/v1%2Fitems"},
 		"trailing slash not named": {[]string{demoRole}, demoTenant, http.MethodGet, "/v1/items/"},
@@ -138,7 +156,6 @@ func TestMiddleware_WithoutTheDemoRole_ReachesTheHandlerInEveryTenant(t *testing
 	calls := map[string]call{
 		"demo tenant":            {[]string{"shopper"}, demoTenant, http.MethodPost, "/v1/passwords"},
 		"other tenant":           {[]string{"shopper"}, otherTenant, http.MethodPost, "/v1/passwords"},
-		"no roles":               {nil, otherTenant, http.MethodPost, "/v1/passwords"},
 		"role with a like name":  {[]string{demoRole + "-admin"}, otherTenant, http.MethodPost, "/v1/passwords"},
 		"role in another casing": {[]string{"Shop-Demo"}, otherTenant, http.MethodPost, "/v1/passwords"},
 	}
@@ -152,6 +169,55 @@ func TestMiddleware_WithoutTheDemoRole_ReachesTheHandlerInEveryTenant(t *testing
 				t.Fatalf("status %d, want the handler's %d", rec.Code, reached)
 			}
 		})
+	}
+}
+
+func TestMiddleware_WithoutAnyRoleInTheToken_Returns403(t *testing.T) {
+	t.Parallel()
+	tokens := map[string]authtest.Token{
+		"realm roles empty":     {TenantID: demoTenant},
+		"top-level roles empty": {TenantID: demoTenant, TopLevelRoles: true},
+	}
+	for name, token := range tokens {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := signedIn(t, mounted(newLimit(t, config())), token, http.MethodGet, "/v1/items")
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status %d, want 403", rec.Code)
+			}
+		})
+	}
+}
+
+func TestMiddleware_WithTheDemoRoleAtTheTopLevelOfTheToken_LimitsIt(t *testing.T) {
+	t.Parallel()
+	token := authtest.Token{TenantID: demoTenant, Roles: []string{demoRole}, TopLevelRoles: true}
+	wants := map[string]int{"/v1/items": reached, "/v1/passwords": http.StatusForbidden}
+	for path, want := range wants {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+
+			rec := signedIn(t, mounted(newLimit(t, config())), token, http.MethodGet, path)
+
+			if rec.Code != want {
+				t.Fatalf("status %d, want %d", rec.Code, want)
+			}
+		})
+	}
+}
+
+func TestMiddleware_WhenMountedAheadOfTheRouter_RefusesTheDemoRole(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/items", handler())
+	ahead := newLimit(t, config()).Middleware(mux)
+
+	rec := signedIn(t, ahead, authtest.Token{TenantID: demoTenant, Roles: []string{demoRole}}, http.MethodGet, "/v1/items")
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403", rec.Code)
 	}
 }
 
@@ -185,6 +251,9 @@ func TestNew_WithBadConfig_ReturnsErrConfig(t *testing.T) {
 	configs := map[string]demolimit.Config{
 		"no role":              {Tenants: []string{demoTenant}},
 		"blank role":           {Role: "  "},
+		"space after the role": {Role: demoRole + " "},
+		"space before a role":  {Role: " " + demoRole},
+		"line end in the role": {Role: demoRole + "\n"},
 		"open wildcard":        {Role: demoRole, Routes: []string{"GET /v1/items/{id"}},
 		"no path":              {Role: demoRole, Routes: []string{"GET "}},
 		"no method":            {Role: demoRole, Routes: []string{"/v1/items"}},
@@ -210,20 +279,8 @@ func TestNew_WhenTheCallerChangesItsTenantsLater_KeepsTheFirstOnes(t *testing.T)
 	cfg := config()
 	limit := newLimit(t, cfg)
 	cfg.Tenants[0] = otherTenant
-	signer := authtest.NewSigner(issuer)
-	verifier, err := auth.NewVerifier(auth.Config{Issuer: issuer, Audience: audience, Keys: signer.Keys()})
-	if err != nil {
-		t.Fatalf("NewVerifier: %v", err)
-	}
-	raw, err := signer.Sign(authtest.Token{Audience: audience, Subject: "user-1", TenantID: otherTenant, Roles: []string{demoRole}})
-	if err != nil {
-		t.Fatalf("Sign: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/items", nil)
-	req.Header.Set("Authorization", "Bearer "+raw)
-	rec := httptest.NewRecorder()
 
-	auth.Middleware(verifier)(limit.Middleware(handler())).ServeHTTP(rec, req)
+	rec := signedIn(t, mounted(limit), authtest.Token{TenantID: otherTenant, Roles: []string{demoRole}}, http.MethodGet, "/v1/items")
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403", rec.Code)

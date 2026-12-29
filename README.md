@@ -42,7 +42,9 @@ Store `frozen.SealOf(content)` beside a file and call `Check` before you hand th
 
 ## A demo login that stays in the demo
 
-`demolimit` holds back one role: it passes only in the tenants you name and on the routes you list, everything else is 403 `demo_account`. No tenants means it is refused everywhere. People without the role are not limited. A missing role, or a route that does not parse or names no method, fails in `New`.
+`demolimit` holds back one role: it passes only in the tenants you name and on the routes you list, everything else is 403 `demo_account`. No tenants means it is refused everywhere. People with other roles are not limited; a token without any role is refused. A missing role, a role with space around it, or a route that does not parse or names no method, fails in `New`.
+
+Write each route exactly as you register it and mount the limit on that route: it compares the pattern the router matched. In front of the router, or behind a prefix route such as `/v1/`, there is no listed pattern to match and the demo login is refused.
 
 ```go
 limit, err := demolimit.New(demolimit.Config{Role: "shop-demo", Tenants: demoTenants, Routes: []string{"GET /v1/items"}})
